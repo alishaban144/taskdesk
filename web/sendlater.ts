@@ -208,6 +208,30 @@ export function cleanSendAt(v: unknown, now: number): number | null {
 /** Seconds left of an undo window (for the toast's countdown), never below 0. */
 export const secondsLeft = (sendAt: number, now: number) => Math.max(0, Math.ceil((sendAt - now) / 1000));
 
+/** The send's key is already its id. Undo can reach the service while the answer to Send is still on the way. */
+export function sendWithUndo<T>(send: Promise<T>, cancel: () => Promise<T>) {
+  let undoing: Promise<T> | undefined;
+  async function cancelNow() {
+    try {
+      return await cancel();
+    } catch (e) {
+      // Cancel is idempotent. A lost answer is safe to retry once.
+      if (isNetworkError(e)) return cancel();
+      // Cancel beat Send to the service. Even a lost Send response may have queued the message.
+      if (!(e instanceof Error) || e.message !== "No such send") throw e;
+      try {
+        await send;
+      } catch (error) {
+        if (!isNetworkError(error)) throw error;
+      }
+      return cancel();
+    }
+  }
+  // A confirmed cancellation takes precedence over a stale "waiting" answer or a lost one.
+  const finish = () => undoing?.catch(() => send) ?? send;
+  return { result: send.then(finish, finish), undo: () => (undoing = cancelNow()) };
+}
+
 /** A fetch that got no answer (the network, a timeout) or only a proxy's bare 502/503/504 (no error of the service's
  *  own): the service may have the send or not. */
 export const isNetworkError = (e: unknown): boolean =>
@@ -220,6 +244,11 @@ const newAttempt = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${
 // (the send, or an error the service gave) ends the attempt (`endAttempt`); the next Send is a new one. A changed text
 // (`what`: the body as sent) is a new attempt too.
 const attempts = new Map<string, { key: string; what: string }>();
+/** After Undo, a new send can already be using this compose when the old answer arrives. */
+export function endMatchingAttempt(scope: string | undefined, key: string) {
+  if (scope && attempts.get(scope)?.key === key) endAttempt(scope);
+}
+
 export function attemptKey(scope: string, what = ""): string {
   const a = attempts.get(scope);
   if (a && a.what === what) return a.key;

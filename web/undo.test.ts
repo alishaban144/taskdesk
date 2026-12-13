@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sendWithUndo } from "./sendlater.ts";
 import { makeHistory, quiet, quote, record, recordCant, history, undoable, undoLast, UNDO_MAX } from "./undo.ts";
 
 test("undo: Z takes steps back newest first, many in a row", async () => {
@@ -71,6 +72,66 @@ test("undoable: Z before the action finishes leaves it available to undo later",
   await p;
   assert.equal((await undoLast()).ok, true);
   assert.equal(undone, "x");
+});
+
+test("Z cancels a held mail before Send answers, even if the answer gets lost", async () => {
+  for (const lost of [false, true]) {
+    let answer!: () => void;
+    const send = new Promise<string>((resolve, reject) => {
+      answer = () => (lost ? reject(new TypeError("Failed to fetch")) : resolve("waiting"));
+    });
+    const h = makeHistory();
+    let calls = 0;
+    const held = sendWithUndo(send, async () => {
+      calls++;
+      return "cancelled";
+    });
+    h.push({ what: "Sent mail", undo: held.undo });
+    const undo = undoLast(h);
+    assert.equal(calls, 1, "Cancel must not wait for Send");
+    answer();
+    assert.equal((await undo).ok, true);
+    assert.equal(await held.result, "cancelled", "a late answer cannot restart the countdown");
+  }
+});
+
+test("if Cancel gets there first, try again when Send settles", async () => {
+  for (const lost of [false, true]) {
+    const send = lost ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve("waiting");
+    let calls = 0;
+    const held = sendWithUndo(send, async () => {
+      if (++calls === 1) throw new Error("No such send");
+      return "cancelled";
+    });
+    assert.equal(await held.undo(), "cancelled");
+    assert.equal(calls, 2);
+    assert.equal(await held.result, "cancelled");
+  }
+});
+
+test("a lost Cancel response is retried once", async () => {
+  let calls = 0;
+  const held = sendWithUndo(Promise.resolve("waiting"), async () => {
+    if (++calls === 1) throw new TypeError("Failed to fetch");
+    return "cancelled";
+  });
+  assert.equal(await held.undo(), "cancelled");
+  assert.equal(calls, 2);
+});
+
+test("Z reports a refused cancellation", async () => {
+  const h = makeHistory();
+  let calls = 0;
+  const held = sendWithUndo(Promise.resolve("sent"), async () => {
+    calls++;
+    throw new Error("It went out already.");
+  });
+  h.push({ what: "Sent mail", undo: held.undo });
+  const outcome = await undoLast(h);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.text, /went out already/);
+  assert.equal(calls, 1);
+  assert.equal(await held.result, "sent");
 });
 
 test("quote: short, one line", () => {

@@ -13,7 +13,7 @@ import { t, useT, whenAt } from "./i18n.ts";
 import { history, record, recordCant, undoable, type UndoStep } from "./undo.ts";
 import { INBOX_COMPOSE } from "./inboxcommands.ts";
 import { remindAtOf, suggestWhen } from "./when.ts";
-import { attemptKey, endAttempt, isNetworkError, UNDO_DEFAULT } from "./sendlater.ts";
+import { attemptKey, endMatchingAttempt, isNetworkError, sendWithUndo, UNDO_DEFAULT } from "./sendlater.ts";
 import { SetRow } from "./Settings.tsx";
 import { failedList, localZone, REMIND_PRESETS, scheduledList, scheduledOf, secondsLeft, sendLaterPresets, waitingFollowUp, type FollowUp, type OutBody, type OutItem, type OutKind, type Remind, type UndoSeconds } from "./sendlater.ts";
 import { channelName, type InboxSource, type InboxThread } from "./inbox-rules.ts";
@@ -68,10 +68,6 @@ const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math
 export type Snapshot = Record<string, unknown>;
 type SnapEntry = { item?: OutItem; snap?: Snapshot; kind: OutKind; thread?: string; source?: string; body: OutBody };
 const snaps = new Map<string, SnapEntry>();
-/** POST /api/inbox/outbox requests still in flight, keyed by the send's idempotency key. */
-const inflight = new Map<string, Promise<unknown>>();
-/** Sends the person undid before the initial POST even returned: cancelled on the server as soon as it lands. */
-const cancelledEarly = new Set<string>();
 /** Optional hook called when a reply send is undone or fails, so the Inbox list stops hiding its thread. */
 let onRestoreThread: ((thread: string) => void) | null = null;
 export function setRestoreThreadHook(fn: ((thread: string) => void) | null) {
@@ -108,20 +104,6 @@ function giveBack(item: OutItem) {
   giveBackEntry({ kind: item.kind, thread: item.thread, source: item.source, body: item.body, snap: snaps.get(item.id)?.snap });
 }
 
-/** Undo of a send in its undo window: restores the compose at once and cancels the held send on the service. */
-async function undoHeld(id: string) {
-  dismiss(id);
-  const entry = snaps.get(id);
-  if (inflight.has(id)) {
-    cancelledEarly.add(id);
-    if (entry) giveBackEntry(entry);
-    return;
-  }
-  const r = await api.inboxOutCancel(id);
-  giveBack(r.item);
-  loadOutbox();
-}
-
 /**
  * One Send of the person (reply, forward, New mail): held for their undo window, or at `sendAt` (Send later), with an
  * optional "remind me". Shows the sending toast optimistically on frame 0 and runs the request in the background so
@@ -131,39 +113,39 @@ export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string;
   const key = o.key ?? (o.scope ? attemptKey(o.scope, JSON.stringify(o.body)) : newKey());
   const entry: SnapEntry = { snap: o.snapshot, kind: o.kind, thread: o.thread, source: o.source, body: o.body };
   snaps.set(key, entry);
+  const req = api.inboxOutSend({ key, kind: o.kind, ...(o.thread ? { thread: o.thread } : {}), ...(o.source ? { source: o.source } : {}), body: o.body, ...(o.sendAt ? { sendAt: o.sendAt } : {}), tz: localZone(), ...(o.remind ? { remind: o.remind } : {}) });
+  const held = sendWithUndo(req, () => api.inboxOutCancel(key));
   let step: UndoStep | null = null;
+  const undo = async () => {
+    dismiss(key);
+    step = null;
+    const r = await held.undo();
+    endMatchingAttempt(o.scope, key);
+    giveBack(r.item);
+    loadOutbox();
+  };
   if (!o.sendAt) {
     const undoSec = box?.undoSeconds ?? UNDO_DEFAULT;
     const optimisticAt = Date.now() + undoSec * 1000;
-    if (undoSec > 0) step = record(o.what, () => undoHeld(key));
+    if (undoSec > 0) step = record(o.what, undo);
     else recordCant(o.what, t("It went out already."));
     show({ id: key, what: o.what, step, sendAt: optimisticAt });
   }
-  const req = api.inboxOutSend({ key, kind: o.kind, ...(o.thread ? { thread: o.thread } : {}), ...(o.source ? { source: o.source } : {}), body: o.body, ...(o.sendAt ? { sendAt: o.sendAt } : {}), tz: localZone(), ...(o.remind ? { remind: o.remind } : {}) });
-  inflight.set(key, req);
   let r: { item: OutItem; thread?: InboxThread };
   try {
-    r = await req;
+    r = await held.result;
   } catch (e) {
-    inflight.delete(key);
-    const wasCancelled = cancelledEarly.delete(key);
     if (step) history.drop(step);
     dismiss(key);
-    if (!wasCancelled) giveBackEntry(entry);
+    giveBackEntry(entry);
     if (isNetworkError(e)) throw Object.assign(new Error(t("No answer from Taskdesk. Send again: it will not go out twice.")), { network: true });
-    if (o.scope) endAttempt(o.scope);
+    endMatchingAttempt(o.scope, key);
     throw e;
   }
-  inflight.delete(key);
-  if (o.scope) endAttempt(o.scope);
+  endMatchingAttempt(o.scope, key);
   const it = r.item;
+  if (it.state === "cancelled") return r;
   snaps.set(it.id, { ...entry, item: it, body: it.body, thread: it.thread ?? entry.thread, source: it.source });
-  if (cancelledEarly.has(key)) {
-    cancelledEarly.delete(key);
-    if (it.state === "waiting") void api.inboxOutCancel(it.id).then(loadOutbox, loadOutbox);
-    else loadOutbox();
-    return r;
-  }
   loadOutbox();
   if (it.state === "failed") {
     if (step) history.drop(step);
@@ -172,7 +154,7 @@ export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string;
     throw Object.assign(new Error(it.error ?? t("Could not send")), { unsure: !!it.unsure });
   }
   if (it.state === "waiting" && it.undo) {
-    if (!step) step = record(o.what, () => undoHeld(it.id));
+    if (!step) step = record(o.what, undo);
     if (!shown || shown.id === key) show({ id: it.id, what: o.what, step, sendAt: it.sendAt });
   } else if (it.state === "waiting") {
     record(t("Scheduled {what}", { what: o.what }), () => cancelHeld(it, false, true));
@@ -242,9 +224,14 @@ export function SendingToast({ onOpen }: { onOpen: (thread: string) => void }) {
   if (!s) return null;
   const curNow = Math.max(now, Date.now());
   const left = secondsLeft(s.sendAt, curNow);
-  const undo = () => {
-    if (s.step) history.drop(s.step);
-    void undoHeld(s.id).catch((e: Error) => show({ ...s, what: e.message }));
+  const undo = async () => {
+    if (!s.step?.undo) return;
+    history.drop(s.step);
+    try {
+      await s.step.undo();
+    } catch (e) {
+      window.dispatchEvent(new CustomEvent("taskdesk:flash", { detail: tr("Can't undo: {what}. {why}", { what: s.what, why: (e as Error).message }) }));
+    }
   };
   const total = Math.max(1, Math.round((s.sendAt - (item?.createdAt ?? s.sendAt - 10_000)) / 1000));
   return (
@@ -258,7 +245,7 @@ export function SendingToast({ onOpen }: { onOpen: (thread: string) => void }) {
       ) : (
         <>
           <span className="snd-text">{left > 0 ? tr("Sending in {n} s…", { n: left }) : tr("Sending…")}</span>
-          {left > 0 && (
+          {left > 0 && s.step && (
             <Button variant="ghost" size="sm" kbd="Z" tip={tr("Undo: the text goes back into the compose · Z")} onClick={undo}>
               {tr("Undo")}
             </Button>
