@@ -244,11 +244,6 @@ const newAttempt = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${
 // (the send, or an error the service gave) ends the attempt (`endAttempt`); the next Send is a new one. A changed text
 // (`what`: the body as sent) is a new attempt too.
 const attempts = new Map<string, { key: string; what: string }>();
-/** After Undo, a new send can already be using this compose when the old answer arrives. */
-export function endMatchingAttempt(scope: string | undefined, key: string) {
-  if (scope && attempts.get(scope)?.key === key) endAttempt(scope);
-}
-
 export function attemptKey(scope: string, what = ""): string {
   const a = attempts.get(scope);
   if (a && a.what === what) return a.key;
@@ -256,7 +251,10 @@ export function attemptKey(scope: string, what = ""): string {
   attempts.set(scope, { key, what });
   return key;
 }
-export const endAttempt = (scope: string): void => void attempts.delete(scope);
+/** After Undo, the same compose may already have a new send when the old answer arrives. */
+export function endAttempt(scope: string | undefined, key?: string) {
+  if (scope && (key === undefined || attempts.get(scope)?.key === key)) attempts.delete(scope);
+}
 
 /** The reply box when a send's text comes back (Undo, Edit of a send later, a failure): what is in the box now (a newer
  *  draft, or text typed since) stays under it, so neither is lost. The service keeps a newer draft too (inboxsend.ts). */

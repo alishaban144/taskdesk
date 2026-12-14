@@ -116,13 +116,13 @@ test('"No reply yet" conversations go to the top, newest reminder first', () => 
 });
 
 test("send keys: one per attempt, kept after a lost answer, new after an answer or a changed text", async () => {
-  const { attemptKey, endAttempt, endMatchingAttempt, isNetworkError } = await import("./sendlater.ts");
+  const { attemptKey, endAttempt, isNetworkError } = await import("./sendlater.ts");
   const a = attemptKey("reply:t1", "hello");
   assert.equal(attemptKey("reply:t1", "hello"), a, "a retry after no answer sends the same key: the service returns the same send");
   assert.notEqual(attemptKey("reply:t2", "hello"), a, "another conversation has its own");
   const b = attemptKey("reply:t1", "hello, edited");
   assert.notEqual(b, a, "a changed text is a new attempt");
-  endMatchingAttempt("reply:t1", a);
+  endAttempt("reply:t1", a);
   assert.equal(attemptKey("reply:t1", "hello, edited"), b, "a late answer after Undo leaves the next send's key alone");
   endAttempt("reply:t1");
   assert.notEqual(attemptKey("reply:t1", "hello, edited"), b, "after an answer the next Send is a new attempt");

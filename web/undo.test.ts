@@ -74,7 +74,7 @@ test("undoable: Z before the action finishes leaves it available to undo later",
   assert.equal(undone, "x");
 });
 
-test("Z cancels a held mail before Send answers, even if the answer gets lost", async () => {
+test("Z can finish cancelling a held email before Send answers (#2522)", async () => {
   for (const lost of [false, true]) {
     let answer!: () => void;
     const send = new Promise<string>((resolve, reject) => {
@@ -87,10 +87,9 @@ test("Z cancels a held mail before Send answers, even if the answer gets lost", 
       return "cancelled";
     });
     h.push({ what: "Sent mail", undo: held.undo });
-    const undo = undoLast(h);
-    assert.equal(calls, 1, "Cancel must not wait for Send");
+    assert.equal((await undoLast(h)).ok, true);
+    assert.equal(calls, 1);
     answer();
-    assert.equal((await undo).ok, true);
     assert.equal(await held.result, "cancelled", "a late answer cannot restart the countdown");
   }
 });
