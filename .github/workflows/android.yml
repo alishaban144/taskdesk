@@ -87,18 +87,19 @@ jobs:
           key: ${{ steps.meshcache.outputs.cache-primary-key }}
       - name: Build and unit tests
         # The runner image has the Android SDK (ANDROID_HOME); AGP fetches the platform it needs.
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: taskdesk-android-debug
           path: |
             android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/androidTest/debug/*.apk
             android/app/build/reports/tests/
           retention-days: 14
 
   shots:
-    name: Screenshots
+    name: Screenshots and notification taps
     # The debug app on an emulator, in its in-app demo (scripts/android-shots.sh): the Settings › Environments list.
     needs: build
     runs-on: ubuntu-24.04
@@ -121,10 +122,14 @@ jobs:
           target: google_apis
           profile: pixel_6
           disable-animations: true
-          script: ./scripts/android-shots.sh "$(find apk -name "*.apk" | head -1)" shots
+          script: |
+            ./scripts/android-shots.sh "$(find apk -name app-debug.apk)" shots
+            adb install -r "$(find apk -name app-debug-androidTest.apk)"
+            adb shell am instrument -w dev.taskdesk.mobile.test/androidx.test.runner.AndroidJUnitRunner | tee shots/tests.txt
+            grep -Eq '^OK \([1-9][0-9]* tests?\)' shots/tests.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: taskdesk-android-shots
-          path: shots/*.png
+          path: shots/
           retention-days: 14

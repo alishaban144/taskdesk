@@ -30,6 +30,7 @@ android {
         // Forks: your own id here (and in your Firebase project).
         applicationId = prop("taskdesk.applicationId").ifEmpty { "dev.taskdesk.mobile" }
         minSdk = 28
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36  // Google Play: new apps and updates need 36 since 31.08.2026
         versionCode = prop("taskdesk.versionCode").ifEmpty { "1" }.toInt()
         versionName = prop("taskdesk.versionName").ifEmpty { "0.1.0" }
@@ -108,4 +109,6 @@ dependencies {
     implementation(libs.androidx.window)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.uiautomator)
 }

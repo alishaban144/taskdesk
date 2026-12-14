@@ -30,7 +30,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Layer 4 Android phone connection tests (#1058): pairing, new task with idempotent retry across a network switch
- * (#891, #973, #1024), reopening/pool reset while requests are in flight (#1003), and notification tap routing (#1002).
+ * (#891, #973, #1024) and reopening/pool reset while requests are in flight (#1003).
+ * NotificationTapTest covers notification routing on the emulator.
  */
 class PhoneConnectionTest {
     private var server: LocalHttpStub? = null

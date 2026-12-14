@@ -1,6 +1,7 @@
 package dev.taskdesk.mobile.push
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -22,6 +23,13 @@ class TaskdeskMessaging : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         // Through the push relay the data comes sealed (`e`, PushSeal): opened here with this phone's key.
         val d = PushSeal.dataOf(this, message.data) ?: return
+        postNotification(this, d)
+    }
+}
+
+/** Everything after delivery and decryption also runs on the demo emulator without Firebase credentials. */
+internal fun postNotification(context: Context, d: Map<String, String>) {
+    with(context) {
         // Which saved server sent it (docs/multi-server-push.md); one this phone no longer has is ignored.
         val sid = d["sid"]?.takeIf { it.isNotEmpty() }
         val saved = dev.taskdesk.mobile.SavedServers.list(this)
