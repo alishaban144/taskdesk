@@ -534,16 +534,18 @@ export async function answerDraft(ctx: Ctx, task: Task, card: AskEv, post: boole
     return { status: 200, body: { ok: true } };
   }
   if (!s?.draft) return { status: 410, body: { error: 'This text is gone (older than 7 days). Ask the agent to put it up again.' } };
-  // Taken in the same tick as the check: two Sends at once (web and phone, a double tap) start one task, not two.
-  if (s.status !== 'offered' || posting.has(s.id)) return { status: 409, body: { error: 'This text was already sent.' } };
-  posting.add(s.id);
+  if (s.status !== 'offered') return { status: 409, body: { error: 'This text was already sent.' } };
   // The note is the person's own text, but it goes into a public issue: masked like the draft.
-  const g = await startGithubReport(ctx, s.report, task, s.id, mask(note)).finally(() => posting.delete(s.id));
+  const g = await startGithubReport(ctx, s.report, task, s.id, mask(note));
   if ('error' in g) return { status: g.status, body: { error: g.error } };
   activity(task.id, 'report', 'Taken to GitHub', { ref: refOf(g.task) });
   updateTask(task.id, { notes: [...(getTask(task.id)?.notes ?? notes), `${ownerName(task)} approved your GitHub card with Send. Taskdesk started the task ${g.task} that posts exactly that text${note ? ' with their note' : ''} on GitHub; do not post it yourself.`] });
   return { status: 200, body: { ok: true, newTaskId: g.task } };
 }
+
+/** A request an agent made (its own task's or another's, `via` also in single-user mode): clicks that approve
+ *  something for the person (their computer, people on a Bot) are refused for it. */
+const personOnly = (ctx: Ctx) => ctx.actor.kind === 'agent' || !!ctx.via;
 
 async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string, reportNote = '', client?: unknown): Promise<{ status: number; body: unknown }> {
   const p = card.proposal!;
@@ -607,6 +609,13 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
   if (p.kind === 'budget') {
     // Only a person approves money: never an agent, also not the Bot's own (it proposed it).
     if (ctx.actor.kind === 'agent' || ctx.via || (isMultiplayer() && !can(ctx, task, 'reply'))) return { status: 403, body: { error: 'Only a person approves a Bot\'s budget.' } };
+    // Approving raises the Bot's spend: the same right as its settings (POST /bot: 'schedule', or an admin on a Bot).
+    // Anyone who may answer the card can still keep the budget as it is; the card stays open on a refusal.
+    const mayRaise = can(ctx, task, 'schedule') || (!!task.bot && !task.channel && isAdmin(ctx));
+    if (choice === 'budget-yes' && !mayRaise) {
+      const who = task.owner ? (getPerson(task.owner)?.name ?? task.owner) : 'the admin';
+      return { status: 403, body: { error: `Only ${who} or an admin of this server approves this Bot's budget.` } };
+    }
     patchEvent(task.id, card.id, { answered: true });
     const now = getTask(task.id);
     if (choice !== 'budget-yes' || !now?.bot) {
@@ -633,7 +642,7 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
     try {
       // The click approves this one (logged with their name); Always then lets the next ones run without asking.
       const state = approveCardCommand(task.id, card.id, 0, userName(owner ?? currentPerson()));
-      if (choice === 'mac-always') setMacAuto(owner, true);
+      if (choice === 'mac-always') setMacAuto(owner, true, true);
       return { status: 200, body: { mac: state } };
     } catch (e) {
       return { status: 400, body: { error: (e as Error).message } };
@@ -1163,6 +1172,12 @@ export function register(router: Router) {
           // A next-step button on the done card: go on here, or start a new task in the same folder. A new task never
           // archives this one: the person may still want to go on here; Archive stays its own click.
           const done = [...getEvents(task.id)].reverse().find((e): e is Extract<ChatEvent, { kind: 'done' }> => e.kind === 'done');
+          // The note picked along. From another task's agent it is labelled as that agent's note (like `reply`), never
+          // the person's own words; and a note that starts with a command runs only for who may run one (commandRefused).
+          const by = byOf(ctx, task.id);
+          const rawNote = typeof body.note === 'string' ? body.note.trim() : '';
+          if (rawNote && !by.foreign && commandRefused(ctx, task, rawNote)) return json(res, 403, { error: commandRefused(ctx, task, rawNote) });
+          const stepNote = rawNote && by.foreign ? `[A note from the agent of the task "${by.ref?.title ?? 'another task'}", not from ${ownerName(task)}.]\n${rawNote}` : rawNote;
           if (Array.isArray(body.indices)) {
             // Several steps at once: the "here" ones go to this task as one message; each "new" one starts its own
             // task. This task stays where it is.
@@ -1181,7 +1196,7 @@ export function register(router: Router) {
                 const model = await modelFor(getProvider(want), want === (task.provider ?? 'claude') ? task.model : undefined);
                 if (model === null) return json(res, 400, { error: `Pick a model for ${getProvider(want).name} first.` });
                 // Only new tasks picked: the person's note goes to each of them (with a "here" step it goes to this task).
-                const freshNote = !here.length && typeof body.note === 'string' ? body.note.trim() : '';
+                const freshNote = !here.length ? stepNote : '';
                 for (const st of fresh) {
                   const prompt = `${withNote(st.prompt ?? '', freshNote)}\n\n(Follow-up from the Taskdesk task "${task.title}".)`;
                   const next = createTask({ prompt, cwd: task.cwd, provider: want, model, title: st.label, place: task.place, ...origin(ctx, task.owner) });
@@ -1197,7 +1212,7 @@ export function register(router: Router) {
             if (here.length) {
               if (task.status === 'archived' || task.remindAt) updateTask(task.id, { status: 'input', remindAt: null });
               const replies = here.map((st) => st.reply?.trim() || st.label);
-              const nextNote = typeof body.note === 'string' ? body.note.trim() : '';
+              const nextNote = stepNote;
               const started = fresh.length ? `\n\n(Started as their own tasks: ${fresh.map((st) => st.label).join(', ')}.)` : '';
               const text = withNote(replies.length === 1 ? replies[0] + started : `${userName(task.owner ?? currentPerson())} picked several next steps at once. Do all of them:\n${replies.map((r, i) => `${i + 1}. ${r}`).join('\n')}${started}`, nextNote);
               void sendAs(ctx, task.id, text, 'continue');
@@ -1224,7 +1239,7 @@ export function register(router: Router) {
           if (step.kind === 'here') {
             patchEvent(task.id, done.id, { chosen: index });
             if (task.status === 'archived' || task.remindAt) updateTask(task.id, { status: 'input', remindAt: null });
-            void sendAs(ctx, task.id, withNote(step.reply?.trim() || step.label, typeof body.note === 'string' ? body.note.trim() : ''), 'continue');
+            void sendAs(ctx, task.id, withNote(step.reply?.trim() || step.label, stepNote), 'continue');
             return json(res, 200, { ok: true });
           }
           if (!fs.existsSync(task.cwd)) return json(res, 400, { error: 'The folder of this task does not exist any more.' });
@@ -1234,7 +1249,7 @@ export function register(router: Router) {
             const want = listProviders().some((x) => x.id === (task.provider ?? 'claude')) ? (task.provider ?? 'claude') : defaultProvider(task.owner ?? currentPerson()).provider;
             const model = await modelFor(getProvider(want), want === (task.provider ?? 'claude') ? task.model : undefined);
             if (model === null) return json(res, 400, { error: `Pick a model for ${getProvider(want).name} first.` });
-            const prompt = `${withNote(step.prompt ?? '', typeof body.note === 'string' ? body.note.trim() : '')}\n\n(Follow-up from the Taskdesk task "${task.title}".)`;
+            const prompt = `${withNote(step.prompt ?? '', stepNote)}\n\n(Follow-up from the Taskdesk task "${task.title}".)`;
             // The follow-up runs in the same folder, so it belongs to the same person (whoever picked the step).
             const next = createTask({ prompt, cwd: task.cwd, provider: want, model, title: step.label, place: task.place, ...origin(ctx, task.owner) });
             void sendAs(ctx, next.id, prompt, 'continue');
@@ -1318,6 +1333,9 @@ export function register(router: Router) {
           return json(res, 200, { ok: true, priority: value });
         }
         if (action === 'side') {
+          // The person's +, or this task's own agent (open_side_chat): another task's agent does not start a session in
+          // someone's task (it would run as that task's owner, with its brief read as their words).
+          if (byOf(ctx, task.id).foreign) return json(res, 403, { error: 'Only the person or this task\'s own agent opens a side chat here.' });
           const r = await openSideChat(ctx, task, { title: typeof body.title === 'string' ? body.title : undefined, brief: typeof body.brief === 'string' ? body.brief : undefined });
           return 'error' in r ? json(res, 400, r) : json(res, 200, { ok: true, ...r, task: getTask(r.newTaskId) });
         }
@@ -1352,7 +1370,7 @@ export function register(router: Router) {
         }
         if (action === 'context') {
           // `full`: the model's whole 1M window for this task; `default` (or anything else): back to 400k.
-          // The person's own default (Settings › Tasks and replies › Compact at, fullContext) holds when the task has none.
+          // The person's own default (Settings › AI providers › Advanced, fullContext) holds when the task has none.
           const full = body.window === 'full' || body.window === FULL_WINDOW;
           const personFull = task.channel !== 'whatsapp' && getSettings(task.owner ?? currentPerson()).fullContext;
           const isFull = task.contextWindow ? task.contextWindow >= FULL_WINDOW : personFull;
@@ -1507,12 +1525,21 @@ export function register(router: Router) {
             return json(res, 200, { ok: true, bot: null });
           }
           if (task.incognito || task.channel) return json(res, 400, { error: 'This task cannot be a Bot.' });
-          if (!task.bot && !botsShown(ctx.person)) return json(res, 403, { error: 'Bots are turned off for you (Settings › Tasks and replies › Show Bots, or TASKDESK_BOTS on the server).' });
+          if (!task.bot && !botsShown(ctx.person)) return json(res, 403, { error: 'Bots are turned off for you (Settings › Sessions › Show Bots, or TASKDESK_BOTS on the server).' });
           // Hand the Bot over (`owner`): an offer to someone on its team; it changes hands only when they take it
           // (take-bot). Only the owner's own click: never an agent (a text an agent reads must not give a Bot away).
           const wantOwner = typeof body.owner === 'string' && body.owner ? body.owner : null;
           const bot = botFrom(body, task.bot, task.id);
           if ('error' in bot) return json(res, 400, { error: bot.error });
+          // Who works with the Bot is the person's own click: an agent may take people off its team, but neither adds
+          // anyone (they would see the Bot and its cards, and lend it their protected connectors) nor makes someone
+          // else its manager.
+          if (byAgent) {
+            const had = new Set(task.bot?.team ?? []);
+            const added = (bot.team ?? []).some((p) => p !== task.owner && !had.has(p));
+            const manager = bot.manager && bot.manager !== task.owner ? bot.manager : null;
+            if (added || (manager && manager !== (task.bot?.manager ?? null))) return json(res, 403, { error: 'Only the person adds people to a Bot\'s team or makes someone its manager.' });
+          }
           // A higher budget from an agent is only a proposal: the budget stays and the person gets a card (answerProposal).
           let budgetAsk: string | null = null;
           if (byAgent && raisesBudget(task.bot, bot)) {
@@ -1772,6 +1799,7 @@ export function register(router: Router) {
           if (cmd.secret) return json(res, 400, { error: 'This command asks for a secret: run it from the web, where you can type into its terminal.' });
           if (cmd.where === 'mac') {
             if (ctx.person !== null && ctx.person !== task.owner) return json(res, 403, { error: 'Only the owner of the task approves commands for their computer.' });
+            if (personOnly(ctx)) return json(res, 403, { error: 'Only the person approves commands for their computer, by their own click.' });
             try {
               return json(res, 200, { mac: approveCardCommand(task.id, ask.id, index, userName(task.owner ?? currentPerson())) });
             } catch (e) {
@@ -1787,9 +1815,10 @@ export function register(router: Router) {
             const ask = getEvents(task.id).find((e) => e.kind === 'ask' && e.id === body.askId);
             const cmd = ask?.kind === 'ask' ? ask.commands[index] : undefined;
             if (!cmd) return json(res, 400, { error: 'This command is not on the card.' });
-            // A Mac command: the click is the approval, so it must be the task's owner (or their own agent).
+            // A Mac command: the click is the approval, so it must be the task's owner's own click, never an agent's.
             if (cmd.where === 'mac') {
               if (ctx.person !== null && ctx.person !== task.owner) return json(res, 403, { error: 'Only the owner of the task approves commands for their computer.' });
+              if (personOnly(ctx)) return json(res, 403, { error: 'Only the person approves commands for their computer, by their own click.' });
               try {
                 const state = approveCardCommand(task.id, body.askId, index, userName(task.owner ?? currentPerson()));
                 return json(res, 200, { mac: state });
@@ -1830,10 +1859,23 @@ export function register(router: Router) {
 
 /**
  * Takes a report to GitHub (docs/bug-reports.md, "On GitHub"): a new task of the person whose agent opens the issue
- * in the Taskdesk repo by its contribution guide and, when it can, a pull request with the fix. The report is the
+ * in the Taskdesk repo by its contribution guide. The report is the
  * masked one, without the screenshot (an issue cannot take it from here). `storedId`: an offered report, now marked.
  */
 export async function startGithubReport(ctx: Ctx, report: Report, from?: Task | null, storedId?: string, note = ''): Promise<{ task: string } | { error: string; status: number }> {
+  const offered = storedId ? getStored(storedId) : null;
+  // An offered report goes to GitHub once, taken in the same tick as the check: two clicks at once (web and phone, a
+  // double tap, the card and the report dialog) or a retry start one task, not two (the card, answerDraft, the dialog).
+  if (offered && (offered.status === 'github' || posting.has(offered.id))) return { error: 'This report was already taken to GitHub.', status: 409 };
+  if (offered) posting.add(offered.id);
+  try {
+    return await githubTask(ctx, report, from, storedId, note);
+  } finally {
+    if (offered) posting.delete(offered.id);
+  }
+}
+
+async function githubTask(ctx: Ctx, report: Report, from: Task | null | undefined, storedId: string | undefined, note: string): Promise<{ task: string } | { error: string; status: number }> {
   const owner = from?.owner ?? ctx.person ?? undefined;
   const me = owner ? getPerson(owner) : undefined;
   const home = me ? personHome(me) : os.homedir();
@@ -1913,6 +1955,9 @@ export function replyTaskFromWebhook(
 ): { status: number; body: Record<string, unknown> } {
   const task = getTask(taskId);
   if (!task) return { status: 404, body: { error: 'No such task.' } };
+  // Only the webhook person's own tasks (docs/webhooks.md, the rule of taskForLinks): on a shared server a teammate's
+  // task (a Bot's team, a follower) is not theirs to post outside text into.
+  if ((task.owner ?? null) !== ctx.person) return { status: 403, body: { error: 'An incoming webhook replies only to your own tasks.' } };
   if (!can(ctx, task, 'reply')) return { status: 403, body: { error: deniedMessage(task, 'reply') } };
   if (task.incognito) return { status: 400, body: { error: 'Incoming webhooks cannot send messages to an incognito task.' } };
   if (task.status === 'archived' || task.remindAt) {

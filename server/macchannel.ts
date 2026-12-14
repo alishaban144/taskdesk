@@ -27,6 +27,7 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
 import { isMultiplayer, personByLogin } from './people.ts';
+import { agentPeer } from './localcaller.ts';
 import { viaSocket as viaServe } from './routes/router.ts';
 import { DATA_DIR, addEvent, broadcast, getEvents, getTask, listTasks, patchEvent, type Command } from './store.ts';
 import { turnMcpTokenOk } from './authz.ts';
@@ -316,7 +317,7 @@ export async function identify(req: http.IncomingMessage, ctx: Ctx): Promise<Mac
     return { id: 'test-mac', name: process.env.TASKDESK_DEMO_MAC_NAME || 'test-mac' };
   }
   // Only serve's socket (TASKDESK_SOCKET): there X-Forwarded-For is serve's. Not the TCP port, not the admin socket.
-  if (!viaServe(req)) return 'Connect through the server’s private network (the Taskdesk network or its Tailscale address).';
+  if (!viaServe(req) || agentPeer(req.socket)) return 'Connect through the server’s private network (the Taskdesk network or its Tailscale address).';
   const ip = forwardedFor(req);
   if (!ip) return 'No client address.';
   const w = await whois(ip);
@@ -687,6 +688,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
     } catch {
       return;
     }
+    if (!m) return; // the JSON `null`: reading a field of it here would end the service
     if (m.t === 'hello' || m.t === 'stats') {
       conn.info = { ...conn.info, ...macInfo(m) };
       if (m.t === 'stats') rememberGuard(key, conn);
@@ -717,7 +719,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
         save(d);
       }
       if (mine) {
-        // Settings › Updates and system › Versions (devices.ts): a Mac's own service says its version and channel. Windows and
+        // Settings › Maintenance › Versions (devices.ts): a Mac's own service says its version and channel. Windows and
         // Linux computers are the desktop app, which reports itself from its page.
         if ((node.platform ?? 'mac') === 'mac') noteDevice(person, { kind: 'computer', id: node.id, name: conn.host || node.name, version: conn.version, commit: m.commit, channel: m.channel });
         if (conn.host && mine.hostName !== conn.host) {
@@ -1187,6 +1189,20 @@ export function setPrimaryMac(person: string | null, macId: string) {
   changed(person);
 }
 
+/** Give a paired computer a name of the person's own (the list shows it; a live connection still shows its host name). */
+export function renameMac(person: string | null, macId: string, name: string) {
+  const clean = name.trim().slice(0, 80);
+  if (!clean) throw new Error('The name is empty.');
+  const d = load();
+  const key = keyOf(person);
+  const m = pairedList(d, key).find((x) => x.id === macId);
+  if (!m) throw new Error('That computer is not paired.');
+  m.name = clean;
+  syncLegacy(d, key);
+  save(d);
+  changed(person);
+}
+
 /** Forget one paired Mac (when `macId` is given) or all paired Macs of the person (its connection closes; it may ask again). */
 export function unpair(person: string | null, macId?: string) {
   const d = load();
@@ -1257,10 +1273,13 @@ export function macAutoRuns(person: string | null, _cmd?: { command: string; act
  * The person switches "Run on my Mac without asking". Switched on, the Mac commands that wait on their open cards run
  * at once (or queue while the Mac is away).
  */
-export function setMacAuto(person: string | null, on: boolean): { on: boolean } {
+/** `waiting`: also run the person's run_on_mac cards that wait now. Only the person's own click on a card's "Always
+ *  run on my computer" does that; the switch in Settings only covers the next commands, so a switch flipped any other
+ *  way never runs a command the person has not seen. */
+export function setMacAuto(person: string | null, on: boolean, waiting = false): { on: boolean } {
   saveSettings({ macAuto: on }, person);
   changed(person);
-  if (on) {
+  if (on && waiting) {
     for (const t of listTasks()) {
       if ((t.owner ?? null) !== person || t.status === 'archived') continue;
       for (const e of getEvents(t.id)) {

@@ -23,11 +23,18 @@ export type PublishedPage = { key: string; title: string; at: number; url: strin
 
 /** Settings › Team: who is on this server, how they sign in and how far adding the last person got. */
 export type PeopleAdmin = {
-  people: { id: string; name: string; admin: boolean; login: string }[];
+  /** `invited`: added here and not joined yet (no sign-in, no device); `setup`: root is still at it (account, gateway,
+   *  invite link), they are not on the server yet; `invite`: their invite link while it is valid (network servers). */
+  people: { id: string; name: string; admin: boolean; login: string; invited?: boolean; setup?: 'account' | 'gateway' | 'invite'; invite?: { code: string; expires: number } }[];
   /** A Taskdesk network server: no login to type, the new person joins with a code. */
   mesh: boolean;
-  status: { installed: boolean; rid?: string; state?: 'running' | 'done' | 'failed'; id?: string; name?: string; code?: string; message?: string; at?: number };
+  /** The admin who looks (their own row has no role change or Remove). */
+  me?: string;
+  /** `kind`: what the last root run did; missing on runs from before removals existed (adding). */
+  status: { installed: boolean; kind?: 'add' | 'remove'; rid?: string; state?: 'running' | 'done' | 'failed'; step?: 'account' | 'gateway' | 'invite'; id?: string; name?: string; code?: string; message?: string; at?: number };
 };
+/** What removing a person did at once (server/removeperson.ts); `rid`: the root part to wait for. */
+export type PersonRemoved = { id: string; name: string; rid?: string; stopped: number; paused: number; devices: number; note?: string };
 
 /** One of my devices on the Taskdesk network (server/mesh.ts). */
 export type MeshDevice = { id: string; name: string; ip: string | null; online: boolean; lastSeen: string | null; /** the place id when the server found this device to be the person's computer running tasks (shown once, as that place) */ place?: string | null };
@@ -374,7 +381,7 @@ export type UserBy = 'person' | 'orchestrator' | 'system' | 'agent' | 'coordinat
 export type MailDelivery = 'live' | 'woke' | 'queued' | 'refused';
 /** Where a user message sits in the Claude Code session (server/store.ts): set once it went in; `queued` while the agent has not read it. */
 export type SessionRef = { uuid?: string; parentUuid?: string | null; sessionId?: string; queued?: boolean; /** Send now was pressed: the agent's step is stopping, it reads this at once */ sendingNow?: boolean; /** web only: shown at once, the service does not have it yet */ local?: true; /** web only, with `local`: `sent` the service answered OK (its copy is on the way), `failed` it did not get through (Retry) (unsent.ts) */ sendState?: 'sent' | 'failed' };
-export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget';
+export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget' | 'clipboard';
 /** One field of a card's form (ask_user `fields`). */
 export type CardField = { label: string; placeholder?: string; value?: string; kind?: 'long' | 'code' };
 
@@ -449,9 +456,14 @@ export function fitQuery(text: string, keep: 'start' | 'end', max = 4000): strin
   while (t && encodeURIComponent(t).length > max) {
     const n = Math.floor(t.length * 0.8);
     t = keep === 'end' ? t.slice(t.length - n) : t.slice(0, n);
+    // A cut through an emoji leaves half of it, and encodeURIComponent throws on a half ("URI malformed").
+    t = keep === 'end' ? t.replace(/^[\uDC00-\uDFFF]/, '') : t.replace(/[\uD800-\uDBFF]$/, '');
   }
   return t;
 }
+
+/** The longest a send waits for the box-aware clean-up of dictated text (api.cleanupDictated). */
+export const CLEANUP_TIMEOUT_MS = 10_000;
 
 async function voice(wav: Blob, draft?: { before: string; after: string }): Promise<{ id: string; seconds: number }> {
   if (viewOnly) throw new Error(VIEW_ONLY);
@@ -465,7 +477,7 @@ async function voice(wav: Blob, draft?: { before: string; after: string }): Prom
   return data as { id: string; seconds: number };
 }
 
-/** Settings › Dictation (server/routes/speech.ts). */
+/** Settings › Voice (server/routes/speech.ts). */
 export type SpeechWord = { term: string; aliases: string[]; learned?: boolean };
 export type SpeechSnippet = { cue: string; text: string };
 export type SpeechPrefs = {
@@ -507,7 +519,7 @@ export type SpeechStatus = {
   defaultPrompt: string;
 };
 
-/** A test recording through the person's speech engine (Settings › Dictation). */
+/** A test recording through the person's speech engine (Settings › Voice). */
 export type SpeechTestResult = { raw: string; text: string; ms: number; cleanupMs: number; engine: string; language?: string };
 async function speechTest(wav: Blob): Promise<SpeechTestResult> {
   if (viewOnly) throw new Error(VIEW_ONLY);
@@ -591,7 +603,10 @@ const rawApi = {
   upload,
   voice,
   /** Dictated text made on this computer (Apple Speech) cleaned up with the box's text around the cursor. */
-  cleanupDictated: async (text: string, draft: { before: string; after: string }) => (await call<{ text: string }>('POST', '/api/dictate/cleanup', { text, finish: true, ...draft })).text || text,
+  /** The box-aware clean-up of text Apple Speech already wrote down (web/voicetext.ts). Time-limited: the desktop app's own
+   *  clean-up is already there, and a slow model or a dropped connection must not hold the send (2026-12-14: a network
+   *  outage held a voice message for 2 minutes here). */
+  cleanupDictated: async (text: string, draft: { before: string; after: string }) => (await call<{ text: string }>('POST', '/api/dictate/cleanup', { text, finish: true, ...draft }, CLEANUP_TIMEOUT_MS)).text || text,
   /** Shared sounds for "Sound when a task needs you": list, add, the audio, remove. */
   sounds: () => call<SharedSound[]>('GET', '/api/sounds'),
   addSound,
@@ -649,7 +664,7 @@ const rawApi = {
   serverDictationInstall: () => call<ServerDictationState>('POST', '/api/server-dictation', { action: 'install' }),
   /** The code this service runs and how far it is behind the newest Taskdesk (server/serverversion.ts). */
   version: () => call<VersionInfo & { mode: 'mac' | 'server'; channel?: UpdateChannel }>('GET', '/api/version'),
-  /** Settings › Updates and system › Versions: the Taskdesk version and channel of this server and of each device of the person (server/devices.ts). */
+  /** Settings › Maintenance › Versions: the Taskdesk version and channel of this server and of each device of the person (server/devices.ts). */
   devices: () => call<{ devices: SeenDevice[] }>('GET', '/api/devices'),
   /** The desktop app reports its own version and channel. */
   deviceSeen: (d: { kind: 'desktop'; id: string; name: string; version: string; build?: number | null; channel?: string | null }) => call<SeenDevice>('POST', '/api/devices/seen', d),
@@ -772,10 +787,17 @@ const rawApi = {
   bugPreview: (body: unknown) => call<{ report: Record<string, unknown>; sending: boolean }>('POST', '/api/bug-reports/preview', body),
   bugSend: (body: unknown) => call<{ id: string; status: string; error: string | null }>('POST', '/api/bug-reports', body),
   bugOffered: (id: string) => call<{ id: string; status: string; task: string | null; report: { summary?: string; source?: string } }>('GET', `/api/bug-reports/${encodeURIComponent(id)}`),
+  /** clipboard_set (server/clipboard.ts): "Agents may use the clipboard" (Settings › Behavior), each person's own. */
+  setClipboard: (on: boolean) => call<Settings>('POST', '/api/settings/clipboard', { on }),
+  /** This window was used (a click or a key): clipboard_set sends its text to the window in use. */
+  clipboardHere: (client: string, device: 'desktop' | 'web') => call<{ ok: true }>('POST', '/api/clipboard/here', { client, device }),
+  /** The newest clip no device copied yet (a window that opens offers Copy). */
+  clipboardPending: () => call<{ clip: Clip | null }>('GET', '/api/clipboard'),
+  clipboardCopied: (id: string, on: 'desktop' | 'web') => call<{ ok: true }>('POST', `/api/clipboard/${encodeURIComponent(id)}/copied`, { on }),
   setBugOffers: (on: boolean) => call<{ on: boolean }>('POST', '/api/settings/bug-offers', { on }),
   /** Settings › Maintenance (docs/care.md): updates, immediate repairs, upstream reports, the nightly care and the failure log. */
   care: () => call<CareStatus>('GET', '/api/care'),
-  /** The person's own care settings: `repair` on/off, `reports` issue | issue+pr | off, `nightly` on/off. */
+  /** The person's own care settings: `repair` on/off, `reports` issue | off, `nightly` on/off. */
   setCare: (body: { repair?: boolean; reports?: CareReports; nightly?: boolean }) => call<CareStatus>('POST', '/api/care/settings', body),
   /** "Explain" under an option of a question card or a next step of a done card: the agent explains it in the chat;
    *  nothing is picked and the card keeps its buttons. */
@@ -929,7 +951,7 @@ const rawApi = {
   siteLoginsRemove: (slug: string) => call<{ ok: boolean }>('POST', '/api/site-logins/remove', { slug }),
   /** Taskdesk's own vaults (Settings › Passwords and keys). */
   passwords: () => call<PwPage>('GET', '/api/passwords'),
-  // Settings › Keys (server/routes/secrets.ts, docs/secrets.md): never a value but from reveal.
+  // Settings › Passwords and keys › Keys (server/routes/secrets.ts, docs/secrets.md): never a value but from reveal.
   secrets: () => call<SecretsPage>('GET', '/api/secrets'),
   secretsNeeds: () => call<SecretsNeeds>('GET', '/api/secrets/needs'),
   secretSet: (name: string, value: string, opts: { service?: string; title?: string; level?: SecretLevel } = {}) => call<{ ok: true; created: boolean; vault: string; level: SecretLevel }>('POST', '/api/secrets/set', { name, value, ...opts }),
@@ -988,6 +1010,8 @@ const rawApi = {
   githubApp: () => call<GithubAppState>('GET', '/api/github/app'),
   /** Uses the person's own GitHub App (`null`: back to Taskdesk Agents); another app signs them out (`signedOut`). */
   setGithubApp: (app: { slug: string; clientId: string } | null) => call<GithubAppState>('POST', '/api/github/app', app ?? { reset: true }),
+  /** Signs the person out of GitHub (gh and the app's token); the person's own click, refused for agents. */
+  githubLogout: () => call<{ signedOut: boolean; login: string | null; left: string[] }>('POST', '/api/github/logout', {}),
   /** Removes one computer (its key; none: the one of the phone's pairing): its copies go, the other devices keep theirs. */
   siteLoginsRemoveMac: (publicKey?: string) => call<{ ok: boolean }>('POST', '/api/site-logins/mac/remove', publicKey ? { publicKey } : {}),
   /** Sets up a computer for the vaults (`mac`: which one; its own key); the person's own click. */
@@ -1045,6 +1069,11 @@ const rawApi = {
   /** Working tasks in their own tab (each person's own, every device; off = one Active tab). Returns the new state. */
   /** The person's favorite models (the model picker's stars), the whole list in order. `was`: the list before, only for
    *  Undo (undoapi.ts). */
+  /** Keybindings (Settings › Keybindings, web/keymap.ts): every action with its default and its keys now. Agents change a
+   *  key for the person with setKeybinding: keys like "⇧⌘J" or "G X" (the Mac's symbols), "" for no key, null for the default. */
+  keybindings: () => call<KeybindingList>('GET', '/api/keybindings'),
+  setKeybinding: (id: string, keys: string | null) => call<KeybindingList>('POST', '/api/keybindings', { id, keys }),
+  resetKeybindings: () => call<KeybindingList>('POST', '/api/keybindings', { reset: true }),
   setFavorites: (favorites: Favorite[], _was?: Favorite[]) => call<{ favorites: Favorite[] }>('POST', '/api/settings/favorites', { favorites }),
   setWorkingChip: (on: boolean) => call<{ on: boolean }>('POST', '/api/settings/working-chip', { on }).then((r) => r.on),
   /** Web Push of this browser (server/webpush.ts): the server's VAPID key, and whether this endpoint is subscribed. */
@@ -1138,6 +1167,10 @@ const rawApi = {
   // Adding people to a shared server (server/addperson.ts): an admin's own click; root does it (scripts/server/people-request.sh).
   peopleAdmin: () => call<PeopleAdmin>('GET', '/api/people-admin'),
   addPerson: (body: { name: string; login?: string; admin?: boolean }) => call<{ rid: string; id: string }>('POST', '/api/people-admin', body),
+  setPersonAdmin: (id: string, admin: boolean) => call<{ id: string; admin: boolean }>('POST', `/api/people-admin/${encodeURIComponent(id)}`, { admin }),
+  removePerson: (id: string) => call<PersonRemoved>('DELETE', `/api/people-admin/${encodeURIComponent(id)}`),
+  /** A new invite link for a person who has not joined yet (Taskdesk network servers). */
+  newInvite: (id: string) => call<{ code: string; expires: number }>('POST', `/api/people-admin/${encodeURIComponent(id)}/invite`),
   meshRemove: (id: string) => call<{ ok: boolean }>('DELETE', `/api/mesh/devices/${encodeURIComponent(id)}`),
   meshShares: () => call<{ shares: MeshShare[] }>('GET', '/api/mesh/shares'),
   createMeshShare: (body: { port: number; label?: string; people?: string[] }) => call<{ share: MeshShare; path: string; link: string }>('POST', '/api/mesh/shares', body),
@@ -1145,6 +1178,8 @@ const rawApi = {
   // Published pages (server/publish.ts, like Conductor's Publish): a widget page made public by the person's click.
   published: (taskId: string) => call<{ available: boolean; pages: PublishedPage[] }>('GET', `/api/tasks/${taskId}/published`),
   publish: (taskId: string, event: string) => call<PublishedPage & { version: number; added: boolean }>('POST', `/api/tasks/${taskId}/publish`, { event }),
+  /** A widget page's preview address (server/widgetpreview.ts), for its Open in preview button. */
+  widgetPreview: (taskId: string, event: string) => call<{ url: string }>('POST', `/api/tasks/${taskId}/widget-preview`, { event }),
   unpublish: (key: string) => call<{ ok: boolean }>('DELETE', `/api/published/${encodeURIComponent(key)}`),
   // Multiplayer: my logins (connector sign-ins and stored keys, names only) from any device.
   logins: () => call<LoginsPage>('GET', '/api/logins'),
@@ -1210,7 +1245,7 @@ export type LoginGroup = 'login' | 'key' | 'account' | 'protected' | 'server';
 export type SecretLevel = 'free' | 'approval' | 'never';
 /** What uses a secret (server/secretusage.ts): `to` is the Settings section that uses it. */
 export type SecretUse = { kind: 'connector' | 'provider' | 'voice' | 'messenger' | 'agent'; label: string; to: string; id?: string };
-/** One secret of Settings › Keys (server/routes/secrets.ts SecretRow); `missing`: a connector waits for it. */
+/** One secret of Settings › Passwords and keys › Keys (server/routes/secrets.ts SecretRow); `missing`: a connector waits for it. */
 export type SecretRow = {
   id: string;
   name: string;
@@ -1273,7 +1308,11 @@ export type VersionInfo = {
 export type UsageVendor = 'claude' | 'openai' | 'google';
 export type UsagePlanList = { list: { id: string; name: string; monthly: number }[]; fetched: number | null; error: string | null; source: string; stale?: boolean };
 
-/** GET /api/usage (server/usagelog.ts `UsageSummary`). */
+/** One provider of Settings › AI cost (server/usagelog.ts `ProviderCost`): `cost` = `subscriptions` + `perUse`;
+ *  `value`: its calls at API prices; `share`: of what was paid in total. */
+export type UsageProvider = { kind: string; label: string; paidAs: 'subscription' | 'perUse' | 'mixed' | 'local'; cost: number; perUse: number; subscriptions: number; share: number; calls: number; value: number };
+
+/** GET /api/usage (server/usagelog.ts `UsageSummary` and `CostSplit`). */
 export type UsageSummary = {
   from: number;
   to: number;
@@ -1304,6 +1343,16 @@ export type UsageSummary = {
   change: { at: number; beforePerDay: number; afterPerDay: number; afterHours: number } | null;
   unsorted: number;
   classifying: boolean;
+  /** What was paid per provider (server/usagelog.ts `costSplit`), and the work every day of the period per provider
+   *  kind, per person and per task, in one measure: plan calls at their API price, pay per use as paid. */
+  providers: UsageProvider[];
+  perDay: { day: string; cost: number; byProvider: Record<string, number> }[];
+  perPerson: { id: string; label: string; cost: number; share: number }[];
+  perTask: { id: string; label: string; person?: string; cost: number; share: number }[];
+  /** The total of that measure (what `share` of perPerson and perTask is a part of). */
+  work: number;
+  /** ACP agents (Kiro, Cursor, …) tasks ran on in the period: they report no usage, so they are not counted. */
+  otherAgents: string[];
 };
 export type UsageCap = { fiveHour?: number | null; sevenDay?: number | null };
 export type TeamAccount = Account & {
@@ -1382,7 +1431,10 @@ export type MemoryState = { mode: MemoryMode; setting: MemoryMode; dir: string; 
 export type Language = 'en' | 'de';
 /** The order of the person's subscriptions (Claude, ChatGPT, Google) for Automatic and when one runs out (server/fallback.ts). */
 export type Fallback = { by: 'order' | 'room'; order: string[] };
-export type Settings = { /** where new tasks with the Automatic folder start when the prompt names no project (`~/…`; server/folderpick.ts) */ defaultFolder?: string | null; fallback?: Fallback; /** the person's time zone as their app reported it (server/cronzone.ts) */ timeZone?: string | null; name: string; onboardedAt: number | null; use: Use; keepAwake: boolean; awakeServer?: boolean; awakeComputerUse?: boolean; useMac?: UseMac; macTasks?: number | null; captchaOnComputer?: boolean; memory?: MemoryMode; onlyMine?: boolean; sameTask?: boolean; quietFyi?: boolean; smartOrder?: boolean; namesInAppLanguage?: boolean; bringToFront?: boolean; routeMode?: RouteMode; bots?: boolean; appsBoxClosed?: boolean; voice?: boolean; language?: Language; fullContext?: boolean; sidebar?: Sidebar; features?: FeatureSettings; gitSeen?: boolean; favorites?: Favorite[]; /** how long done to-dos stay on the board (web/issues.ts) */ doneWindow?: DoneWindow };
+export type KeybindingList = { keybindings: Record<string, string>; actions: { id: string; group: string; label: string; note?: string; default: string[]; keys: string[]; changed: boolean; fixed?: string; clashes: string[] }[] };
+/** A text an agent put into the person's clipboard (server/clipboard.ts). */
+export type Clip = { id: string; text: string; note: string; taskId: string; title?: string };
+export type Settings = { clipboard?: boolean; /** where new tasks with the Automatic folder start when the prompt names no project (`~/…`; server/folderpick.ts) */ defaultFolder?: string | null; fallback?: Fallback; /** the person's time zone as their app reported it (server/cronzone.ts) */ timeZone?: string | null; name: string; onboardedAt: number | null; use: Use; keepAwake: boolean; awakeServer?: boolean; awakeComputerUse?: boolean; useMac?: UseMac; macTasks?: number | null; captchaOnComputer?: boolean; memory?: MemoryMode; onlyMine?: boolean; sameTask?: boolean; quietFyi?: boolean; smartOrder?: boolean; namesInAppLanguage?: boolean; bringToFront?: boolean; routeMode?: RouteMode; bots?: boolean; appsBoxClosed?: boolean; voice?: boolean; language?: Language; fullContext?: boolean; sidebar?: Sidebar; features?: FeatureSettings; gitSeen?: boolean; favorites?: Favorite[]; /** how long done to-dos stay on the board (web/issues.ts) */ doneWindow?: DoneWindow; /** the person's own keys: action id → key text, "" no key (web/keymap.ts) */ keybindings?: Record<string, string> };
 /** A model the person starred in the model picker (server/settings.ts Favorite). */
 export type Favorite = { provider: string; model: string };
 export type ProjectFile = { id: string; name: string };

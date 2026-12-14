@@ -168,8 +168,8 @@ enum BugReport {
 
     /// The line above the sheet's buttons: what Take it to GitHub does.
     static func githubNote(repo: String?, signedIn: Bool) -> String {
-        var s = repo.map { tr("Preferred: an agent opens a public issue in {repo} by its contribution guide and, when it can, a pull request with the fix. You see the text before it posts.", ["repo": $0]) }
-            ?? tr("Preferred: an agent opens a public issue in the Taskdesk repository by its contribution guide and, when it can, a pull request with the fix. You see the text before it posts.")
+        var s = repo.map { tr("Preferred: an agent prepares a public issue in {repo} with steps to reproduce the problem. You see the text before it posts.", ["repo": $0]) }
+            ?? tr("Preferred: an agent prepares a public issue in the Taskdesk repository with steps to reproduce the problem. You see the text before it posts.")
         if !signedIn { s += " " + tr("It asks you to sign in to GitHub first.") }
         return s
     }
@@ -370,7 +370,7 @@ struct BugReportSheet: View {
         return b
     }
 
-    /// Take it to GitHub (the preferred way): a new task's agent opens the issue (and the fix). No screenshot and no
+    /// Take it to GitHub (the preferred way): a new task's agent prepares the issue. No screenshot and no
     /// email go along. The sheet closes and the new task opens.
     private func takeToGithub() async {
         guard let api = store.api else { return }
@@ -467,7 +467,7 @@ struct BugReportPreview: View {
 // MARK: - Settings: Report a bug and the sent reports
 
 /// Settings › Maintenance › Bug reports: the Report a bug or share an idea row, and one row that opens the person's sent
-/// reports (the GitHub row is in Care's Advanced group).
+/// reports.
 struct BugReportsSection: View {
     @EnvironmentObject var store: Store
     @State private var page: BugReportsPage?
@@ -555,10 +555,10 @@ struct BugReportsList: View {
     }
 }
 
-// MARK: - Care › Advanced: offers on errors and the GitHub sign-in
+// MARK: - Care › Advanced: offers on errors
 
-/// Settings › Maintenance › Advanced: GitHub (who reports go out as) and "Offer a report when Taskdesk hits an error" (the
-/// person's own setting on the server, `bugOffers`). Rows only: they sit in Care's Advanced section.
+/// Settings › Maintenance › Advanced: "Offer a report when Taskdesk hits an error" (the person's own setting on the
+/// server, `bugOffers`). Rows only: they sit in Care's Advanced section.
 struct BugOfferRows: View {
     @EnvironmentObject var store: Store
     @Binding var error: String?
@@ -568,9 +568,6 @@ struct BugOfferRows: View {
     var body: some View {
         Group {
             if let page {
-                LabeledContent(tr(C.github)) {
-                    Text(page.githubText).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-                }
                 Toggle(tr(C.offerReport), isOn: Binding(get: { page.offers }, set: { v in Task { await set(v) } }))
                     .tint(Palette.live)
             } else {
