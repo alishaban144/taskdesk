@@ -25,10 +25,12 @@ The team profile's `merge-needs-green` hook refuses a direct `gh pr merge` (and 
 
 ## Runs on master
 
-Every run that started finishes. The core CI (`ci.yml`'s core jobs, the scans, Android, the design audit) runs once
-per commit. The macOS and long jobs (iOS, the desktop app jobs, the Swift helpers) keep at most one running and one
+Every run that started finishes. The core CI (`ci.yml`'s core jobs, the scans) runs once per commit. The macOS and
+long jobs (iOS, Android, the design audit, the desktop app jobs, the Swift helpers) keep at most one running and one
 waiting run per branch: a waiting run of an older commit drops out when a newer one queues, since the newer run checks
-its code too. GitHub gives the whole organization 5 macOS runners at a time; one per commit piled up for hours.
+its code too. GitHub gives the whole organization 5 macOS runners at a time; one per commit piled up for hours. The
+Linux runners are shared too (about 20 jobs at a time): one Android build and one design audit per merge kept the
+core checks of PRs waiting.
 The TestFlight upload (`testflight.yml`) does the same in one group for all builds; GitHub also drops a macOS job that
 waited about an hour without a runner ("not acquired by Runner"), so an hourly run of the same workflow builds master's
 head when its newest app change has no `ios-b` tag yet (`scripts/testflight-decide.sh`).
@@ -63,4 +65,4 @@ The user needs lingering (`loginctl enable-linger <user>`) so the service runs w
 
 State (its clone, runs already re-run, blocked PRs, the status issue) is in `~/.local/state/taskdesk-merge-queue/state.json`. Deleting it is safe. Only one merging process runs at a time (a lock file there).
 
-Limits: a PR that is behind but shares no files with `master` is merged without CI on the merged result (the trade-off for speed); a clash between the two turns `master` red, which holds the queue until a `queue:hotfix` fixes it. An error on one PR (a refused merge, a failed fetch or push) is shown in its row and, after 3 passes on the same commit, takes it out with the error; a push that carries workflow changes from `master` needs a `gh` login that may write workflows. The queue is a rule, not a lock: an admin who merges by hand outside an agent session goes around it.
+Limits: a PR that is behind but shares no files with `master` is merged without CI on the merged result (the trade-off for speed); a clash between the two turns `master` red, which holds the queue until a `queue:hotfix` fixes it. An error on one PR (a refused merge, a failed fetch or push; a PR whose `refs/pull/N/head` GitHub never made is fetched from its branch instead) is shown in its row and, after 3 passes on the same commit, takes it out with the error; a push that carries workflow changes from `master` needs a `gh` login that may write workflows. The queue is a rule, not a lock: an admin who merges by hand outside an agent session goes around it.

@@ -1,4 +1,4 @@
-// Documents in the preview (preview.ts): PDF, Word, Excel, PowerPoint and CSV files open as a page, the same in the
+// Documents in the local browser (preview.ts): PDF, Word, Excel, PowerPoint and CSV files open as a page, the same in the
 // desktop app, a browser and the phone apps, with no viewer of the platform needed (Android's web view has none for
 // PDF, and none of them shows Office files).
 //
@@ -81,7 +81,7 @@ addEventListener("keydown",(e)=>{if(e.metaKey||e.ctrlKey||e.altKey||/^(SELECT|IN
 addEventListener("wheel",(e)=>{if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();zoom(scale*Math.exp(-e.deltaY/300));},{passive:false});
 zoom(fitScale(),true);return ()=>scale;}`;
 
-/** The viewers' own browser libraries, served under the preview's token (`/preview/<token>/_taskdesk/<lib>/<file>`):
+/** The viewers' own browser libraries, served under the local browser's token (`/preview/<token>/_taskdesk/<lib>/<file>`):
  *  only these packages and, in each, only the files a viewer page loads. */
 const LIBS: Record<string, { pkg: string; files: RegExp }> = {
   pdfjs: { pkg: 'pdfjs-dist', files: /^(build\/pdf(\.worker)?\.min\.mjs|web\/pdf_viewer\.css|web\/images\/[\w.-]+\.(svg|png|gif)|wasm\/[\w.-]+\.(wasm|js)|standard_fonts\/[\w.-]+\.(pfb|ttf)|cmaps\/[\w.-]+\.bcmap)$/ },
@@ -116,7 +116,8 @@ function libDir(pkg: string): string | null {
 /** The file of a viewer library a page may load (`pdfjs/build/pdf.min.mjs`), or null for anything else. */
 export function libFile(rel: string): string | null {
   const i = rel.indexOf('/');
-  const lib = i > 0 ? LIBS[rel.slice(0, i)] : undefined;
+  const name = i > 0 ? rel.slice(0, i) : '';
+  const lib = name && Object.hasOwn(LIBS, name) ? LIBS[name] : undefined;
   const inner = rel.slice(i + 1);
   if (!lib || !lib.files.test(inner)) return null;
   const dir = libDir(lib.pkg);
@@ -136,7 +137,7 @@ const PDF_CSS = `body{background:#e9e9ee}.pages{padding:12px 0 40px;display:flex
 .bar .num{font-variant-numeric:tabular-nums;white-space:nowrap}#err{display:none}
 @media (prefers-color-scheme:dark){body{background:#111113}}`;
 
-/** The pdf.js viewer page for a PDF. `lib` is the absolute address of the viewer libraries (with the preview's token). */
+/** The pdf.js viewer page for a PDF. `lib` is the absolute address of the viewer libraries (with the local browser's token). */
 export function pdfPage(name: string, lib: string, shim: string, size?: number): string {
   const tools = `<span class="num" id="num">…</span>${ZOOM_UI}`;
   const script = `<script type="module">
@@ -370,32 +371,54 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
   const sec = code.split(';');
   const pick = v < 0 && sec[1] ? sec[1] : v === 0 && sec[2] ? sec[2] : sec[0]!;
   const bare = pick.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(BRACKETS, '');
+  // An elapsed time counts on past a day: `[h]:mm` (also `[hh]`, or after `[Red]` or `[$-409]`) is 36:00 for 1.5 days,
+  // `[mm]:ss` 2160:00, `[ss]` 129600; the unit in brackets has no limit, the ones after it wrap as on a clock.
+  const elapsed = /\[(h+|m+|s+)\]/i.exec(pick.replace(/"[^"]*"/g, '').replace(/\\./g, ''))?.[1];
+  if (elapsed) {
+    const unit = elapsed[0]!.toLowerCase();
+    const total = Math.round(Math.abs(v) * 86400);
+    const big = unit === 'h' ? Math.floor(total / 3600) : unit === 'm' ? Math.floor(total / 60) : total;
+    const mins = unit === 'h' && /m/i.test(bare) ? `:${pad(Math.floor((total % 3600) / 60))}` : '';
+    const secs = unit !== 's' && /s/i.test(bare) ? `:${pad(total % 60)}` : '';
+    return `${v < 0 ? '-' : ''}${pad(big, elapsed.length)}${mins}${secs}`;
+  }
   if (/[dmyhs]/i.test(bare) && !/^[#0.,%\sE+-]*$/.test(bare)) {
-    const ms = Math.round(((date1904 ? v + 1462 : v) - 25569) * 86400000);
+    // Tenths, hundredths or thousandths of a second ("mm:ss.0", built-in 47): the clock is rounded to them.
+    const fracDigits = Math.min(3, /s\.(0+)/i.exec(bare)?.[1]?.length ?? 0);
+    const step = 10 ** (3 - fracDigits);
+    const ms = Math.round(Math.round(((date1904 ? v + 1462 : v) - 25569) * 86400000) / step) * step;
     const d = new Date(ms);
     if (Number.isNaN(d.getTime())) return general();
     const hasDate = /[dy]/i.test(bare) || (/m/i.test(bare) && !/[hs]/i.test(bare));
     const hasTime = /[hs]/i.test(bare);
     const date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-    const secs = /s/i.test(bare);
-    const time = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}${secs ? `:${pad(d.getUTCSeconds())}` : ''}`;
-    if (/^\[h\]/i.test(pick.trim())) {
-      const total = Math.round(v * 86400);
-      return `${Math.floor(total / 3600)}:${pad(Math.floor((total % 3600) / 60))}${secs ? `:${pad(total % 60)}` : ''}`;
-    }
+    const hour = d.getUTCHours();
+    const amPm = /(\s*)AM\/PM/i.exec(bare);
+    // A clock without hours ("mm:ss", built-in 45 and 47) starts at the minutes: 65 seconds is 01:05, not 00:01:05.
+    const hasHour = /h/i.test(bare);
+    const hours = !hasHour ? '' : amPm ? pad(hour % 12 || 12, /hh/i.test(bare) ? 2 : 1) : pad(hour);
+    const minutes = hasHour ? (!amPm || /h[^a-z]*m/i.test(bare) ? `:${pad(d.getUTCMinutes())}` : '') : /m[^a-z]*s/i.test(bare) ? pad(d.getUTCMinutes(), /mm/i.test(bare) ? 2 : 1) : '';
+    const seconds = /s/i.test(bare) ? `${hours || minutes ? ':' : ''}${pad(d.getUTCSeconds())}` : '';
+    const fraction = fracDigits ? `.${pad(d.getUTCMilliseconds(), 3).slice(0, fracDigits)}` : '';
+    const period = amPm ? amPm[1] + (hour < 12 ? 'AM' : 'PM') : '';
+    const time = hours + minutes + seconds + fraction + period;
     return hasDate && hasTime ? `${date} ${time}` : hasTime ? time : date;
   }
   const pct = bare.includes('%');
   const sci = /E[+-]/i.test(bare);
   // Decimals: as many as the format has 0s after the point; `#`s after them are shown only when not zero ("0.0#":
-  // 1.25 is 1.25, 1.5 is 1.5).
+  // 1.25 is 1.25, 1.5 is 1.5; "000.##": 5.5678 is 005.57, 5 is 005). Capped at 100: toFixed throws above, and one such
+  // cell would fail the whole workbook.
   const frac = /\.([0#]+)/.exec(bare)?.[1] ?? '';
-  const dec = /^0+/.exec(frac)?.[0].length ?? (frac ? -1 : 0);
-  const maxDec = dec < 0 ? dec : Math.max(dec, frac.length);
+  const dec = Math.min(100, /^0+/.exec(frac)?.[0].length ?? 0);
+  const maxDec = Math.min(100, Math.max(dec, frac.length));
   const thousands = /[#0],[#0]/.test(bare);
   // "00000" (a zip code), "000.0": the integer part has at least as many digits as the format has 0s before the point.
   const minInt = (/^[^.E]*/i.exec(bare)?.[0].match(/0/g) ?? []).length;
-  const n = Math.abs(v) * (pct ? 100 : 1);
+  // A comma right after the last digit of a part divides by 1,000 each ("#,##0," shows thousands, "0.0,," millions);
+  // a comma between digits only separates thousands.
+  const scale = [...bare.matchAll(/[0#?](,+)(?![0#?,])/g)].reduce((k, m) => k + m[1]!.length, 0);
+  const n = (Math.abs(v) * (pct ? 100 : 1)) / 1000 ** scale;
   let s: string;
   if (sci) {
     // The exponent has as many digits as the format's 0s after E (1.23E+04 for "0.00E+00"); a + shows only with "E+".
@@ -408,10 +431,9 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     }
     const expDigits = /E[+-](0+)/i.exec(bare)?.[1]?.length ?? 1;
     s = `${mant.toFixed(Math.max(0, dec))}E${exp < 0 ? '-' : /E\+/i.test(bare) ? '+' : ''}${pad(Math.abs(exp), expDigits)}`;
-  } else if (dec < 0) s = String(Number(n.toPrecision(11)));
-  else {
+  } else {
     s = roundShown(n, maxDec).toFixed(maxDec);
-    if (maxDec > dec) s = s.replace(new RegExp(`(\\.\\d{${dec}}\\d*?)0+$`), '$1');
+    if (maxDec > dec) s = s.replace(new RegExp(`(\\.\\d{${dec}}\\d*?)0+$`), '$1').replace(/\.$/, '');
     if (minInt > 1) {
       const [i, f] = s.split('.');
       s = i!.padStart(minInt, '0') + (f ? `.${f}` : '');
@@ -981,20 +1003,36 @@ export async function documentPage(kind: string, name: string, buf: Buffer, shim
   try {
     if (kind === 'xlsx') html = xlsxPage(name, buf, shim);
     else if (kind === 'pptx') html = pptxPage(name, buf, shim);
-    else if (kind === 'csv' || kind === 'tsv') html = delimitedPage(name, buf.toString('utf8'), kind === 'tsv' ? '\t' : guessSep(buf.toString('utf8', 0, 4096)), shim);
-    else html = legacyPage(name, shim);
+    else if (kind === 'csv' || kind === 'tsv') {
+      const encoding = buf[0] === 0xff && buf[1] === 0xfe ? 'utf-16le'
+        : buf[0] === 0xfe && buf[1] === 0xff ? 'utf-16be' : 'utf-8';
+      const decoder = new TextDecoder(encoding, { ignoreBOM: true }); // guessSep and delimitedPage already strip the mark.
+      const sep = kind === 'tsv' ? '\t' : guessSep(decoder.decode(buf.subarray(0, 4096)));
+      html = delimitedPage(name, decoder.decode(buf), sep, shim);
+    } else html = legacyPage(name, shim);
   } catch (e) {
     html = failedPage(name, (e as Error).message || String(e), shim);
   }
   return withMeta(html, name, buf.length);
 }
 
-/** A CSV's separator: comma, or semicolon (Excel in many countries), or tab, whichever the first records use most. */
+/** A CSV's separator: comma, semicolon (Excel in many countries) or tab. */
 export function guessSep(head: string): string {
   // Remove quoted fields before splitting into records, including a field cut short by the sample boundary.
   const unquoted = head.replace(/^\uFEFF/, '').replace(/(^|[,;\t\r\n])"(?:[^"]|"")*(?:"|$)/g, '$1');
-  const line = unquoted.split(/\r\n?|\n/).slice(0, 5).join('\n');
+  const rows = unquoted.split(/\r\n?|\n/).slice(0, 5).filter(Boolean);
+  const line = rows.join('\n');
   const count = (c: string) => line.split(c).length - 1;
-  const best = [',', ';', '\t'].sort((a, b) => count(b) - count(a))[0]!;
+  const separators = [',', ';', '\t'].sort((a, b) => count(b) - count(a));
+  const best = separators[0]!;
+  // Decimal commas can outnumber the separators but be absent from the header.
+  // Only override the frequency guess if one separator gives every record the same width.
+  if (rows.length > 1 && !rows[0]!.includes(best)) {
+    const consistent = separators.filter((sep) => {
+      const width = rows[0]!.split(sep).length;
+      return width > 1 && rows.every((row) => row.split(sep).length === width);
+    });
+    if (consistent.length === 1) return consistent[0]!;
+  }
   return count(best) ? best : ',';
 }

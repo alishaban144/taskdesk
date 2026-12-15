@@ -533,6 +533,17 @@ export function inLang(person: string | null, text: string): string {
   }
 }
 
+/**
+ * The `aps` of a task's push to an iPhone. `mutable-content` runs the app's notification service extension also on a
+ * direct push (the relay sets it on every alert): it plays the phone's own "Sound when a task needs you" (Taskdesk's
+ * sound, the system's or none; ios PushSound.swift), so the server need not know it; `default` stays for an app
+ * without the extension. content-available: the push also wakes the app in the background, so it loads the newest
+ * list before it opens (ios Push.swift AppDelegate). The push relay builds its own aps and leaves it out.
+ */
+export function taskAps(alert: Record<string, string>, badge: number, thread: string, category: string, prio: boolean): Record<string, unknown> {
+  return { alert, sound: 'default', badge, 'content-available': 1, 'mutable-content': 1, 'thread-id': thread, category, ...(prio ? { 'interruption-level': 'time-sensitive' } : {}) };
+}
+
 export async function notifyTask(task: Task, before?: View): Promise<number> {
   const events = getEvents(task.id);
   const kind = kindOf(task, events, before);
@@ -553,10 +564,8 @@ export async function notifyTask(task: Task, before?: View): Promise<number> {
   for (const d of devices) {
     const alert: Record<string, string> = say(d.person);
     if (card?.kind === 'ask' && card.answerLabel) alert.subtitle = inLang(d.person ?? task.owner ?? null, `Recommended: ${card.answerLabel}`);
-    // content-available: the push also wakes the app in the background, so it loads the newest list before it opens
-    // (ios Push.swift AppDelegate). The push relay builds its own aps and leaves it out.
     const payload = {
-      aps: { alert, sound: 'default', badge: badgeFor(d.person), 'content-available': 1, 'thread-id': task.id, category: categoryOf(card), ...(prio ? { 'interruption-level': 'time-sensitive' } : {}) },
+      aps: taskAps(alert, badgeFor(d.person), task.id, categoryOf(card), prio),
       taskId: task.id,
       ...(prio ? { priority: true } : {}),
       ...(card?.kind === 'ask' ? { askId: card.askId, ...(card.answer ? { answer: card.answer } : {}) } : {}),
@@ -596,7 +605,7 @@ export async function notifyPerson(person: string, title: string, body: string):
   return sent;
 }
 
-/** A message about one task to one person (a Bot offered to them, handover.ts): a tap opens that task's chat, on the
+/** A message about one task to one person (a task or Bot offered to them, handover.ts): a tap opens that task's chat, on the
  *  phone and in the browser. Not the task's own push (notifyTask goes to whoever its Needs you is for). */
 export async function notifyPersonTask(person: string, taskId: string, title: string, body: string): Promise<number> {
   title = inLang(person, title);
@@ -609,6 +618,10 @@ export async function notifyPersonTask(person: string, taskId: string, title: st
   }
   return sent;
 }
+
+/** The body of an approval push: the task's title and the reason, at most 220 characters, never half an emoji (a lone
+ *  surrogate makes the phone's notification extension fail to open the sealed payload, and the push shows no request). */
+export const approvalBody = (taskTitle: string, reason: string) => clip(`${taskTitle}: ${reason}`, 220);
 
 /** A protected-account request (vault.ts) or a Mac guard request (open "mac", macguard.ts): to the person's phones
  *  only (single-user: every phone); a tap opens the request on the phone (Protected or Your Mac), where Face ID decides. Time-sensitive, so a Focus mode lets it through when allowed. */

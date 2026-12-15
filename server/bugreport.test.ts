@@ -61,6 +61,15 @@ test('mask: URL passwords, prefixed secret names, Bearer/Basic auth, and quoted 
   assert.equal(br.mask("password: 'correct horse battery staple'", []), "password: '[secret]'");
 });
 
+test('mask: secret flags with a space before the value, and curl -u (#2260)', () => {
+  // private-scan: allow fake test values for the masking
+  assert.equal(br.mask('mysql -u app --password hunter2xyz -e "select 1"', []), 'mysql -u app --password [secret] -e "select 1"');
+  assert.equal(br.mask('gh auth login --with-token abc12345', []), 'gh auth login --with-token [secret]');
+  const pw = ['s3cr3t', 'Pass99'].join(''); // made at run time: a literal trips the secret scan
+  assert.equal(br.mask(`curl -fsS -u deploy:${pw} https://ci.example.com/api`, []), 'curl -fsS -u deploy:[secret] https://ci.example.com/api');
+  for (const keep of ['--max-tokens 4096', '--password --verbose', 'docker run -u 1000:1000 img']) assert.equal(br.mask(keep, []), keep, keep);
+});
+
 test('trailOf: no chat text, failures and errors kept, repeats folded', () => {
   const at = Date.UTC(2026, 0, 1, 10, 0, 0);
   const evs = [
@@ -212,4 +221,19 @@ test('githubReportPrompt: reports stop at the issue or comment', async () => {
     assert.match(p, /no card asking whether to check back on it later/);
     assert.match(p, /Do not fork, edit code, or open a pull request/);
   }
+});
+
+test('issueOf: the report as a GitHub issue, and the prefilled new-issue address stays short', () => {
+  const r = { kind: 'bug', text: 'The card did not close.\nSecond line.', summary: 'TypeError: x', app: { version: '0.5.0', commit: 'abc', mode: 'server' }, system: { os: 'linux', release: '6.8', arch: 'x64', node: 'v22' }, client: { platform: 'web' }, task: { steps: ['10:00 message', '10:01 tool Bash'], error: 'boom' }, errors: { service: ['line 1'] } };
+  const i = br.issueOf(r);
+  assert.equal(i.title, 'The card did not close.');
+  for (const part of ['### What happened', 'Second line.', '### Error', 'TypeError: x', '- Taskdesk 0.5.0 (abc), server', '- linux 6.8 x64, Node v22', '- Client: web', '10:01 tool Bash', 'Last error: boom', '### Error lines', 'line 1'])
+    assert.ok(i.body.includes(part), part);
+  assert.equal(br.issueOf({ kind: 'idea', text: '' , summary: '' }).title, 'Idea');
+  const url = br.prefilledIssueUrl('taskdeskdev/taskdesk', i);
+  assert.ok(url.startsWith('https://github.com/taskdeskdev/taskdesk/issues/new?title=The%20card%20did%20not%20close.&body='));
+  assert.equal(new URL(url).searchParams.get('body'), i.body);
+  const long = br.prefilledIssueUrl('r/r', { title: 't', body: 'x'.repeat(20000) });
+  assert.ok(long.length <= 7000 + 200, 'cut to fit');
+  assert.match(decodeURIComponent(long), /cut: the rest did not fit/);
 });

@@ -2,7 +2,7 @@ package dev.taskdesk.mobile
 
 /**
  * Android's Settings as a plain list: the profile entry, the root's groups and sections in their order, and for every
- * page (Profile, Sessions, Notifications, Voice, App, AI providers, Memory, Connectors, Passwords and keys (Keys inside it), Agent
+ * page (Profile, Sessions, Notifications, Voice, App, Keybindings, AI providers, Memory, Connectors, GitHub, Passwords and keys (Keys inside it), Agent
  * browser, Chat apps, Webhooks, Your computer, Environments, Maintenance, AI cost, Team) their group
  * titles and row labels in order. web/settings.cases.json
  * is the spec (the same Settings on web, iPhone and Android; web/settingstree.ts and ios/Taskdesk/SettingsTree.swift keep
@@ -32,14 +32,16 @@ object SettingsTree {
     val groups = listOf("Preferences", "AI agents", "Connections", "Taskdesk")
 
     val sections = listOf(
-        Section("behavior", "Sessions", "Preferences"),
+        Section("behavior", "Chats", "Preferences"),
         Section("notifications", "Notifications", "Preferences"),
         Section("voice", "Voice", "Preferences"),
         Section("app", "App", "Preferences"),
+        Section("keybindings", "Keybindings", "Preferences"),
         Section("accounts", "AI providers", "AI agents"),
         Section("memory", "Memory", "AI agents"),
         Section("usage", "AI cost", "AI agents"),
         Section("connectors", "Connectors", "Connections"),
+        Section("connector-github", "GitHub", "Connections"),
         Section("passwords", "Passwords and keys", "Connections"),
         Section("secrets", "Keys", "Connections", parent = "passwords"),
         Section("browser", "Agent browser", "Connections"),
@@ -72,33 +74,37 @@ object SettingsTree {
         )
     }
 
-    /** Settings › Sessions (BehaviorPage): the task list, what needs you, and how new tasks start. */
+    /** Settings › Chats (BehaviorPage): the task list, what needs you, and how new tasks start. */
     object Behavior {
-        const val TASK_LIST = "Session list"
-        const val WORKING_SEPARATELY = "Working sessions in their own tab"
+        const val TASK_LIST = "Chat list"
+        const val WORKING_SEPARATELY = "Working chats in their own tab"
         const val SHOW_BOTS = "Show Bots"
-        const val ONLY_MINE = "Only my sessions"
+        const val ONLY_MINE = "Only my chats"
+        const val TODOS = "To-dos"
+        const val TODO_STYLE = "To-do style"
         const val NEEDS_YOU = "Needs you"
         const val SORT_URGENCY = "Sort by urgency"
-        const val NEXT_TASK = "Open the next session after a decision"
+        const val NEXT_TASK = "Open the next chat after a decision"
         const val QUIET_FYI = "Scheduled runs decide what needs you"
-        const val NEW_TASKS = "New sessions"
+        const val NEW_TASKS = "New chats"
         const val DEFAULT_FOLDER = "Default folder"
-        const val SAME_TASK = "Follow-ups in the same session"
-        const val NAMES_IN_APP_LANGUAGE = "Session names in the app's language"
+        const val SAME_TASK = "Follow-ups in the same chat"
+        const val NAMES_IN_APP_LANGUAGE = "Chat names in the app's language"
         val groups = listOf(
             Group(TASK_LIST, listOf(WORKING_SEPARATELY, SHOW_BOTS, ONLY_MINE)),
+            Group(TODOS, listOf(TODO_STYLE)),
             Group(NEEDS_YOU, listOf(SORT_URGENCY, NEXT_TASK, QUIET_FYI)),
             Group(NEW_TASKS, listOf(DEFAULT_FOLDER, SAME_TASK, NAMES_IN_APP_LANGUAGE)),
         )
     }
 
-    /** Settings › Notifications (NotificationsPage): this phone's push and the kinds that reach it. */
+    /** Settings › Notifications (NotificationsPage): this phone's push, its sound when a task needs you, and the kinds that reach it. */
     object Notifications {
         const val NOTIFICATIONS = "Notifications"
+        const val SOUND = "Sound when a task needs you"
         const val REACHES = "What reaches this device"
         val groups = listOf(
-            Group("", listOf(NOTIFICATIONS)),
+            Group("", listOf(NOTIFICATIONS, SOUND)),
             Group(REACHES, emptyList()),
         )
     }
@@ -112,10 +118,16 @@ object SettingsTree {
         const val LIVE_TEXT = "Live text"
         const val DICTIONARY = "Your dictionary"
         const val SNIPPETS = "Your snippets"
+        const val ADVANCED = "Advanced"
+        const val SKIP_SILENCE = "Skip silence"
+        const val REMOVE_FILLERS = "Remove filler words"
+        const val CLEANUP = "Clean up transcripts"
+        const val CLEANUP_MODEL = "Clean-up model"
         val groups = listOf(
             Group("", listOf(VOICE_INPUT, TRANSCRIBE_WITH, TEST, LANGUAGES, LIVE_TEXT)),
             Group(DICTIONARY, emptyList()),
             Group(SNIPPETS, emptyList()),
+            Group(ADVANCED, listOf(SKIP_SILENCE, REMOVE_FILLERS, CLEANUP, CLEANUP_MODEL)),
         )
     }
 
@@ -123,6 +135,7 @@ object SettingsTree {
     object App {
         const val LANGUAGE = "Language"
         const val DEVELOPER = "Developer tools"
+        const val CLIPBOARD = "Agents may use the clipboard"
         const val LINKS = "Links"
         const val OPEN_LINKS = "Open links in"
         const val THIS_DEVICE = "This device"
@@ -133,7 +146,7 @@ object SettingsTree {
         const val WELCOME_TOUR = "Welcome tour"
         const val PRIVACY = "Privacy policy"
         val groups = listOf(
-            Group("", listOf(LANGUAGE, DEVELOPER)),
+            Group("", listOf(LANGUAGE, DEVELOPER, CLIPBOARD)),
             Group(LINKS, listOf(OPEN_LINKS)),
             Group(THIS_DEVICE, listOf(FULL_WIDTH, HAPTICS, QUICK_LINK)),
             Group(HELP, listOf(WELCOME_TOUR, PRIVACY)),
@@ -265,30 +278,27 @@ object SettingsTree {
         )
     }
 
-    /** Settings › Environments (DevicesScreen): the map or list of the machines, where new tasks run, then the network
-     *  blocks (`networkBlocks` in ui/ServerPage.kt): the Taskdesk network, the Connection (the server and your servers)
-     *  and the shared links. SSH over the Taskdesk network is the desktop app's (web only). */
+    /** Settings › Environments (DevicesScreen): Add, the network map and grouped list, placement, and shared links. */
     object Places {
-        const val ADD_ENVIRONMENT = "Add environment"
-        const val SERVER = "Server"
-        const val MY_DEVICES = "My devices"
+        const val ADD_PHONE = "Add phone"
+        const val ADD_COMPUTER = "Add computer"
+        const val ADD_SERVER = "Add server"
+        const val ADD_SSH = "Add SSH environment"
+        const val SERVERS = "Servers"
+        const val COMPUTERS = "Computers"
+        const val PHONES = "Phones"
+        const val SSH_ENVIRONMENTS = "SSH environments"
         const val WHERE_NEW_TASKS = "Where new tasks run"
         const val USE_MAC = "Use my computer for tasks"
         const val TASKS_AT_ONCE = "Tasks on my computer at once"
-        const val MESH = "Taskdesk network"
-        const val ADD_PHONE = "Add a phone"
-        const val ADD_COMPUTER = "Add a computer"
-        const val CONNECTION = "Connection"
-        const val ADDRESS = "Address"
-        const val YOUR_SERVERS = "Your servers"
         const val SHARED_LINKS = "Shared links"
         val groups = listOf(
-            Group("", listOf(ADD_ENVIRONMENT)),
-            Group(SERVER, emptyList()),
-            Group(MY_DEVICES, emptyList()),
+            Group("", listOf(ADD_PHONE, ADD_COMPUTER, ADD_SERVER, ADD_SSH)),
+            Group(SERVERS, emptyList()),
+            Group(COMPUTERS, emptyList()),
+            Group(PHONES, emptyList()),
+            Group(SSH_ENVIRONMENTS, emptyList()),
             Group(WHERE_NEW_TASKS, listOf(USE_MAC, TASKS_AT_ONCE)),
-            Group(MESH, listOf(ADD_PHONE, ADD_COMPUTER)),
-            Group(CONNECTION, listOf(ADDRESS, YOUR_SERVERS)),
             Group(SHARED_LINKS, emptyList()),
         )
     }
@@ -315,7 +325,7 @@ object SettingsTree {
         const val NEW_NOTE = "New note"
         const val NOTES = "Notes"
         const val ADVANCED = "Advanced"
-        const val IMPORT = "Import from Claude Code"
+        const val IMPORT = "Import the models' own memories"
         const val CLEAN_UP = "Notes to clean up"
         const val TRASH = "Trash"
         val groups = listOf(
@@ -375,15 +385,31 @@ object SettingsTree {
         const val LIVE_VIEW = "Live view"
         const val EXITS = "Network exit per site"
         const val SIGN_OUT = "Sign out after each task"
+        // On the child pages Network exit per site and Sign out after each task (not in the spec).
         const val ADD_SITE = "Add a site"
         const val YOUR_CHROME = "Your Chrome"
         const val RETRY_ON_COMPUTER = "Retry failed browser steps on my computer"
         // On the child page Network exit per site (not in the spec, like the web's `browser-sites`).
         const val ALL_OTHER = "All other sites"
         val groups = listOf(
-            Group("", listOf(LIVE_VIEW, EXITS)),
-            Group(SIGN_OUT, listOf(ADD_SITE)),
+            Group("", listOf(LIVE_VIEW, EXITS, SIGN_OUT)),
             Group(YOUR_CHROME, listOf(YOUR_CHROME, RETRY_ON_COMPUTER)),
+        )
+    }
+
+    /** Settings › GitHub (GithubPage): the sign-in, the GitHub App and its repositories, then a self-hoster's own app. */
+    object Github {
+        const val SIGNED_IN = "Signed in"
+        const val APP = "GitHub App"
+        const val REPOSITORIES = "Repositories"
+        const val USE_OWN = "Use your own GitHub App"
+        const val OWN_APP = "Your own GitHub App"
+        const val SLUG = "App slug"
+        const val CLIENT_ID = "Client ID"
+        const val BACK_TO_DEFAULT = "Back to Taskdesk Agents"
+        val groups = listOf(
+            Group("", listOf(SIGNED_IN, APP, REPOSITORIES)),
+            Group(USE_OWN, listOf(OWN_APP, SLUG, CLIENT_ID, BACK_TO_DEFAULT)),
         )
     }
 
@@ -396,6 +422,14 @@ object SettingsTree {
         )
     }
 
+    /** Settings › Keybindings (ui/Keybindings.kt): listed while a hardware keyboard is connected (PhoneKeys.kt). */
+    object Keys {
+        const val HINTS = "Shortcut hints"
+        val groups = listOf(
+            Group("", listOf(HINTS)),
+        )
+    }
+
     /** The pages with a spec, by the spec's page id. */
     val pages: Map<String, List<Group>> = mapOf(
         "profile" to Profile.groups,
@@ -403,9 +437,11 @@ object SettingsTree {
         "notifications" to Notifications.groups,
         "voice" to Voice.groups,
         "app" to App.groups,
+        "keybindings" to Keys.groups,
         "accounts" to Accounts.groups,
         "memory" to Memory.groups,
         "connectors" to Connectors.groups,
+        "connector-github" to Github.groups,
         "passwords" to Passwords.groups,
         "secrets" to Secrets.groups,
         "browser" to Browser.groups,

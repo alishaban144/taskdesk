@@ -46,7 +46,8 @@ push: set the four `taskdesk.fcm.*` values (android/gradle.properties says where
 
 A server that runs its own network (docs/mesh.md) pairs the phone with the code of Settings › Environments › Taskdesk network › Add a
 phone: `taskdesk://join?control=…&target=<name>:5272&key=…&token=…`, scanned or pasted on the pairing screen (or opened
-as a link). The app then needs neither the Tailscale app nor a VPN.
+as a link). The app then needs neither the Tailscale app nor a VPN. When the camera cannot scan, "Type the code
+instead" takes the server's address and the short code shown under the QR code (docs/phone-setup.md, "Type the code").
 
 - The node is the Go package `mesh/mobile`, built by `scripts/mesh-android.sh` with gomobile (pinned in
   `mesh/go.mod` as a `tool`) and the pinned NDK into `android/app/build/mesh/taskdesk-net.aar` (not in git; the
@@ -90,7 +91,10 @@ the server" moves it to the server under the same name, at "Asks you".
 - The demo: "Try the demo" on the pairing screen (`Demo.kt`, tested in `DemoTest`): sample tasks answered inside the
   app (`Api` hands every call of the demo pairing to `Demo.handle`; nothing leaves the phone), so people without a
   Taskdesk and the Play review can use every screen. A reply or a picked step sets the task to work and it comes back
-  with a done card after a few seconds. Settings › Leave the demo goes back to pairing.
+  with a done card after a few seconds. Settings › Leave the demo goes back to pairing. It shows the same sample
+  tasks, to-dos and issues as the other apps: `web/demo.json`, which the build copies alone into the app's assets
+  (`demoAssets` in `app/build.gradle.kts`); Android's own samples (the server browser's cards, a task waiting for room,
+  the Bots) come on top in `Demo.kt`.
 - Push without the project's key on the server: a self-hosted server has no service account of the Play app's Firebase project,
   so the Play build's notifications go through the push relay (`push-relay/README.md`), like the TestFlight app's. The
   app sends its Firebase project (`project`, from `FCM_PROJECT_ID`) and a random AES-256 key of its own (`key`,

@@ -32,8 +32,8 @@ export const KEY_GROUPS: KeyGroup[] = ['Tasks', 'Inbox', 'Scheduled page', 'Proj
 
 /** The help's conditions besides the caps features. `server`: Taskdesk in server mode (Help's `server`);
  *  `not-server`: on a computer's own install; `server-mode`: isServerMode() (mode.ts); `electron-server`: the desktop
- *  app showing a server. */
-export type KeyWhen = 'server' | 'not-server' | 'multiplayer' | 'bots' | 'whatsapp' | 'electron-server' | 'server-mode' | 'incognito';
+ *  app showing a server; `demo`: the demo page (web/demo.html). */
+export type KeyWhen = 'server' | 'not-server' | 'multiplayer' | 'bots' | 'whatsapp' | 'electron-server' | 'server-mode' | 'incognito' | 'demo';
 
 /** A runtime value a label names: `{where}` = mode.ts linkTarget(), `{here}` = mode.ts here() (both tr'd). */
 export type KeyParam = 'linkTarget' | 'here';
@@ -65,7 +65,8 @@ const LOGINS = 'body[data-settings="logins"]'; // Connectors with several people
 const CREATING = 'body[data-creating]';
 const COMPOSER = '.composer'; // a task's reply box
 const STACK = '.stack-card'; // the decision stack
-const TOAST_NEXT = '.toast-btn.go'; // the toast's Next task
+const TOAST_NEXT = '.toast-btn[data-hint="next"]'; // the toast's Next task when its key is available
+export const STACK_INSTRUCTIONS_KEY = '⌘I';
 const PEEK = '.peek'; // the priority task's pop-up
 const PANEL_TABS = '.rp-tabs';
 const DETAILS = 'aside.panel';
@@ -110,8 +111,6 @@ export const KEYMAP: KeyAction[] = [
   // ---------- Inbox ----------
   { id: 'inbox.next', group: 'Inbox', label: 'Next conversation', keys: ['J', '↓'], where: INBOX },
   { id: 'inbox.previous', group: 'Inbox', label: 'Previous conversation', keys: ['K', '↑'], where: INBOX },
-  { id: 'inbox.next-split', group: 'Inbox', label: 'Next split', keys: ['Tab'], note: 'the tabs: Important, Other, …', where: INBOX },
-  { id: 'inbox.previous-split', group: 'Inbox', label: 'Previous split', keys: ['⇧Tab'], where: INBOX },
   { id: 'inbox.search', group: 'Inbox', label: 'Search every conversation and your mailbox (Esc closes)', keys: ['/'], where: INBOX },
   { id: 'inbox.open', group: 'Inbox', label: 'Open the conversation', keys: ['↵'], where: INBOX },
   { id: 'inbox.send', group: 'Inbox', label: 'Send the draft', keys: ['⌘↵'], where: THREAD, inText: true },
@@ -123,8 +122,8 @@ export const KEYMAP: KeyAction[] = [
   { id: 'inbox.labels', group: 'Inbox', label: 'Labels (in a mail)', keys: ['L'], where: THREAD },
   { id: 'inbox.trash', group: 'Inbox', label: 'Move to trash (in a mail)', keys: ['#'], where: THREAD },
   { id: 'inbox.ask', group: 'Inbox', label: 'Ask this conversation’s agent about it', keys: ['A'], where: INBOX },
-  { id: 'inbox.archive', group: 'Inbox', label: 'Archive (with its session)', keys: ['E'], where: INBOX },
-  { id: 'inbox.later', group: 'Inbox', label: 'Later (with its session)', keys: ['H'], where: INBOX },
+  { id: 'inbox.archive', group: 'Inbox', label: 'Archive (with its chat)', keys: ['E'], where: INBOX },
+  { id: 'inbox.later', group: 'Inbox', label: 'Later (with its chat)', keys: ['H'], where: INBOX },
   { id: 'inbox.compose', group: 'Inbox', label: 'New mail: ⌘↵ sends, Esc closes and keeps the draft', keys: ['C'], where: INBOX },
   { id: 'inbox.snippet', group: 'Inbox', label: 'Insert a snippet in a reply or new mail; Tab moves to its next field', keys: ['⌘;'], note: 'or type ;name', where: COMPOSE, inText: true },
   { id: 'inbox.snippet-new', group: 'Inbox', label: 'New snippet', keys: ['N', 'C'], note: 'Snippets', where: SNIPPETS },
@@ -205,26 +204,26 @@ export const KEYMAP: KeyAction[] = [
   // ---------- Reply ----------
   { id: 'reply.open', group: 'Reply', label: 'Write a reply', keys: ['↵', 'R'] },
   { id: 'reply.send', group: 'Reply', label: 'Send', keys: ['↵'], note: 'in reply', where: COMPOSER, inText: true },
-  { id: 'reply.ask', group: 'Reply', label: 'Ask a question: the agent only answers, the task stays', keys: ['Q'] },
   { id: 'reply.quote', group: 'Reply', label: "Reply to the agent's last message (quote it, like WhatsApp)", keys: ['A'] },
   { id: 'reply.quote-selection', group: 'Reply', label: 'Reply quoting only the text selected in a message', keys: ['⌘L'] },
   { id: 'reply.quote-older', group: 'Reply', label: 'Quote an older message', keys: ['⌥↑'], note: 'in reply; esc drops the quote', where: COMPOSER, inText: true },
   { id: 'reply.quote-newer', group: 'Reply', label: 'Quote a newer message', keys: ['⌥↓'], note: 'in reply; esc drops the quote', where: COMPOSER, inText: true },
-  { id: 'reply.voice', group: 'Reply', label: 'Voice message: ↵ sends, esc deletes', keys: ['⌃⌥R'], inText: true, feature: 'voice' },
   { id: 'reply.voice-retry', group: 'Reply', label: 'Transcribe a failed voice message again', keys: ['⌃⌥T'], feature: 'voice' },
   { id: 'reply.voice-cancel', group: 'Reply', label: 'Cancel the transcription of a voice message', keys: ['⌃⌥X'], feature: 'voice' },
 
   // ---------- Cards ----------
   { id: 'cards.pick', group: 'Cards', label: 'Pick an option, next step or command', keys: [], fixed: '1 – 9' },
+  { id: 'cards.accept', group: 'Cards', label: 'Take the recommended option or next step (the ticked ones, if any)', keys: [], fixed: '⌘↵' },
   { id: 'cards.tick', group: 'Cards', label: 'Tick several, then send them', keys: [], fixed: '⇧1 – ⇧9, then ⇧↵' },
   { id: 'cards.explain', group: 'Cards', label: 'Ask the agent to explain an option', keys: [], fixed: '⌥1 – ⌥9' },
   { id: 'cards.next-task', group: 'Cards', label: 'After a decision: open the next task that needs you', keys: ['→'], note: 'Next task', where: TOAST_NEXT },
   { id: 'cards.stack-plain', group: 'Cards', label: 'Decision stack: the card in plain words, with its risks', keys: ['W'], where: STACK },
-  { id: 'cards.stack-skip', group: 'Cards', label: 'Decision stack: skip the card, it comes again at the end', keys: ['S', '→'], where: STACK },
-  { id: 'cards.stack-back', group: 'Cards', label: 'Decision stack: the card before, also a decided one to change it', keys: ['←'], where: STACK },
+  { id: 'cards.stack-skip', group: 'Cards', label: 'Decision stack: next card, wrapping to the first', keys: ['→'], where: STACK },
+  { id: 'cards.stack-done', group: 'Cards', label: 'Decision stack: skip the card (done without an option; Z opens it again)', keys: ['S'], where: STACK },
+  { id: 'cards.stack-back', group: 'Cards', label: 'Decision stack: previous card, wrapping to the last', keys: ['←'], where: STACK },
   { id: 'cards.stack-overview', group: 'Cards', label: 'Decision stack: every card with its state', keys: ['B'], where: STACK },
-  { id: 'cards.stack-undo', group: 'Cards', label: 'Decision stack: undo your last pick', keys: ['Z'], where: STACK },
-  { id: 'cards.stack-ask', group: 'Cards', label: 'Decision stack: ask about the card', keys: ['Q'], where: STACK },
+  { id: 'cards.stack-undo', group: 'Cards', label: 'Decision stack: undo the last action', keys: ['Z'], where: STACK },
+  { id: 'cards.stack-ask', group: 'Cards', label: 'Decision stack: add custom instructions', keys: [STACK_INSTRUCTIONS_KEY], where: STACK },
 
   // ---------- This task ----------
   { id: 'task.find', group: 'This task', label: 'Find in this task: ↵ older match, ⇧↵ newer', keys: ['⌘F'] },
@@ -241,6 +240,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'task.effort', group: 'This task', label: 'Reasoning of this task: how hard the model thinks', keys: ['⇧⌘E'] },
   { id: 'task.context', group: 'This task', label: 'Context window of this task: 400k or 1M', keys: ['⇧K'] },
   { id: 'task.priority', group: 'This task', label: 'Priority on or off: pinned at the top, its questions pop up over other tasks', keys: ['⇧X'] },
+  { id: 'task.handover', group: 'This task', label: 'Hand over to…: offer the task to another person; it moves once they accept', keys: ['⇧L'], when: 'multiplayer' },
   { id: 'task.pin', group: 'This task', label: 'Pin or unpin the task: pinned tasks stay on top of the list', keys: ['I'] },
   { id: 'task.side-chat', group: 'This task', label: 'New side chat: another chat in this task, as a tab (the sidebar keeps one row)', keys: ['N'] },
   { id: 'task.side-chat-previous', group: 'This task', label: 'Previous side chat of this task', keys: ['⇧←'] },
@@ -248,10 +248,10 @@ export const KEYMAP: KeyAction[] = [
   { id: 'task.priority-open', group: 'This task', label: 'Open the priority task that needs you (the pop-up)', keys: ['⌘J'], where: PEEK },
   { id: 'task.priority-later', group: 'This task', label: 'The priority task: later', keys: ['⇧⌘J'], where: PEEK },
   { id: 'task.priority-answer', group: 'This task', label: 'The priority task: quick answer', keys: ['⌥⌘J'], where: PEEK },
-  { id: 'task.compact', group: 'This task', label: 'Compact the session: the agent summarizes and goes on from the summary', keys: ['⇧C'] },
+  { id: 'task.compact', group: 'This task', label: 'Compact the chat: the agent summarizes and goes on from the summary', keys: ['⇧C'] },
   { id: 'task.run-next', group: 'This task', label: 'Workflow: run the next scheduled run now (without its gate)', keys: ['⇧F'] },
   { id: 'task.pause-runs', group: 'This task', label: 'Workflow: pause or resume the scheduled runs', keys: ['⇧Z'] },
-  { id: 'task.launcher', group: 'This task', label: 'Side panel: open a tool (preview, browser, changes, files, terminal)', keys: ['+'] },
+  { id: 'task.launcher', group: 'This task', label: 'Side panel: open a tool (local browser, server browser, changes, files, terminal)', keys: ['+'] },
   { id: 'task.close-tab', group: 'This task', label: 'Side panel: close the tab on screen', keys: ['-'] },
   { id: 'task.tab-before', group: 'This task', label: 'Side panel: the tab before', keys: ['←'], note: 'a tab focused', where: PANEL_TABS },
   { id: 'task.tab-after', group: 'This task', label: 'Side panel: the tab after', keys: ['→'], note: 'a tab focused', where: PANEL_TABS },
@@ -260,14 +260,14 @@ export const KEYMAP: KeyAction[] = [
   { id: 'task.terminal', group: 'This task', label: 'Terminal', keys: ['T', '⌃`'] },
   { id: 'task.links', group: 'This task', label: 'Open a link in {where}', keys: ['L'], note: 'then 1 – 9', params: { where: 'linkTarget' } },
   { id: 'task.link-choose', group: 'This task', label: 'Choose again where the link opens', keys: ['⌥↵'], note: 'after L', where: LINKS, when: 'server-mode' },
-  { id: 'task.preview', group: 'This task', label: 'Preview', keys: ['V'] },
-  { id: 'task.preview-full', group: 'This task', label: 'Preview: full screen (Esc goes back)', keys: ['⇧V'] },
-  { id: 'task.pick-element', group: 'This task', label: 'Pick an element in the preview (desktop app)', keys: ['P'] },
-  { id: 'task.screenshot', group: 'This task', label: 'Screenshot of the preview or the server browser (desktop app for the preview)', keys: ['⇧⌘S'] },
-  { id: 'task.dev-restart', group: 'This task', label: 'Preview: restart its dev server', keys: ['⌥⇧R'], where: PREVIEW },
-  { id: 'task.preview-back', group: 'This task', label: 'Preview: back', keys: ['⌘←'], where: PREVIEW },
-  { id: 'task.preview-forward', group: 'This task', label: 'Preview: forward', keys: ['⌘→'], where: PREVIEW },
-  { id: 'task.preview-start', group: 'This task', label: 'Preview: back to the page the agent opened', keys: ['⌘↑'], where: PREVIEW },
+  { id: 'task.local-browser', group: 'This task', label: 'Local browser', keys: ['V'] },
+  { id: 'task.local-browser-full', group: 'This task', label: 'Local browser: full screen (Esc goes back)', keys: ['⇧V'] },
+  { id: 'task.pick-element', group: 'This task', label: 'Pick an element in the local browser (desktop app)', keys: ['P'] },
+  { id: 'task.screenshot', group: 'This task', label: 'Screenshot of the local browser or the server browser (desktop app for the local browser)', keys: ['⇧⌘S'] },
+  { id: 'task.dev-restart', group: 'This task', label: 'Local browser: restart its dev server', keys: ['⌥⇧R'], where: PREVIEW },
+  { id: 'task.local-browser-back', group: 'This task', label: 'Local browser: back', keys: ['⌘←'], where: PREVIEW },
+  { id: 'task.local-browser-forward', group: 'This task', label: 'Local browser: forward', keys: ['⌘→'], where: PREVIEW },
+  { id: 'task.local-browser-start', group: 'This task', label: 'Local browser: back to the page the agent opened', keys: ['⌘↑'], where: PREVIEW },
   { id: 'task.image-previous', group: 'This task', label: 'Previous image', keys: ['←'], note: 'image full size', where: LIGHTBOX },
   { id: 'task.image-next', group: 'This task', label: 'Next image', keys: ['→'], note: 'image full size', where: LIGHTBOX },
   { id: 'task.image-zoom-in', group: 'This task', label: 'Zoom in', keys: ['+', '='], note: 'image full size', where: LIGHTBOX },
@@ -284,12 +284,13 @@ export const KEYMAP: KeyAction[] = [
 
   // ---------- Taskdesk ----------
   { id: 'taskdesk.help', group: 'Taskdesk', label: 'Keyboard shortcuts (this list)', keys: ['?'] },
+  { id: 'taskdesk.leave-demo', group: 'Taskdesk', label: 'Leave the demo', keys: [], fixed: '⇧⌘L', note: 'in the demo', when: 'demo' },
   { id: 'taskdesk.settings', group: 'Taskdesk', label: 'Settings', keys: ['⌘,'] },
   { id: 'taskdesk.settings-beside', group: 'Taskdesk', label: 'Settings beside the chat, or full screen', keys: ['⇧⌘,'] },
   { id: 'taskdesk.clipboard-copy', group: 'Taskdesk', label: 'Copy the text an agent sent to your clipboard', keys: [], fixed: '⌥⇧C', note: 'the Copy offer at the top, in a browser' },
   { id: 'taskdesk.settings-search', group: 'Taskdesk', label: 'Search all settings (in Settings; / too)', keys: ['⌘F', '/'], where: SETTINGS },
   { id: 'taskdesk.mine', group: 'Taskdesk', label: 'Mine / Everyone', keys: ['O'], when: 'multiplayer' },
-  { id: 'taskdesk.only-mine', group: 'Taskdesk', label: 'Only my sessions', keys: ['⇧O'], when: 'multiplayer' },
+  { id: 'taskdesk.only-mine', group: 'Taskdesk', label: 'Only my chats', keys: ['⇧O'], when: 'multiplayer' },
   { id: 'taskdesk.providers', group: 'Taskdesk', label: 'AI providers', keys: ['⇧A'] },
   { id: 'taskdesk.connectors', group: 'Taskdesk', label: 'Connectors', keys: ['⇧M'] },
   { id: 'taskdesk.places', group: 'Taskdesk', label: 'Places: {here} or another machine', keys: ['⇧P'], params: { here: 'here' } },
@@ -308,7 +309,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'taskdesk.browser', group: 'Taskdesk', label: 'Server browser', keys: ['⇧B'], feature: 'browser', when: 'server' },
   { id: 'taskdesk.chrome', group: 'Taskdesk', label: 'Taskdesk Chrome', keys: ['⇧B'], feature: 'browser', when: 'not-server' },
   { id: 'taskdesk.browser-dock', group: 'Taskdesk', label: 'Server browser: docked / full screen', keys: ['⇧V'], where: BROWSER_FULL, when: 'server' },
-  { id: 'taskdesk.browser-address', group: 'Taskdesk', label: 'Server browser or preview: the address bar (↑ ↓ suggestions, Tab completes, ⇧⌦ removes one)', keys: ['⌘L'], where: BROWSER, when: 'server' },
+  { id: 'taskdesk.browser-address', group: 'Taskdesk', label: 'Server browser or local browser: the address bar (↑ ↓ suggestions, Tab completes, ⇧⌦ removes one)', keys: ['⌘L'], where: BROWSER, when: 'server' },
   { id: 'taskdesk.browser-new-tab', group: 'Taskdesk', label: 'Server browser: new tab', keys: ['⌘T'], where: BROWSER, when: 'server' },
   { id: 'taskdesk.browser-reopen-tab', group: 'Taskdesk', label: 'Server browser: the last closed tab again', keys: ['⇧⌘T'], where: BROWSER, when: 'server' },
   { id: 'taskdesk.browser-tab-n', group: 'Taskdesk', label: 'Server browser: go to a tab', keys: [], fixed: '⌘1 – ⌘9', when: 'server' },
@@ -320,10 +321,10 @@ export const KEYMAP: KeyAction[] = [
   { id: 'taskdesk.browser-downloads', group: 'Taskdesk', label: 'Server browser: downloaded files', keys: ['⇧⌘J'], where: BROWSER, when: 'server' },
   { id: 'taskdesk.browser-pick', group: 'Taskdesk', label: 'Server browser: pick an element', keys: ['⇧⌘C'], where: BROWSER, when: 'server' },
   { id: 'taskdesk.report', group: 'Taskdesk', label: 'Report a bug or share an idea with the Taskdesk team', keys: ['⇧Q'] },
-  { id: 'taskdesk.setup', group: 'Taskdesk', label: 'Setup session', keys: ['⇧S'] },
+  { id: 'taskdesk.setup', group: 'Taskdesk', label: 'Setup chat', keys: ['⇧S'] },
   { id: 'taskdesk.update', group: 'Taskdesk', label: 'Update Taskdesk', keys: ['⇧U'], feature: 'update' },
   { id: 'taskdesk.awake', group: 'Taskdesk', label: 'Keep awake', keys: ['⇧W'], feature: 'awake' },
-  { id: 'taskdesk.private', group: 'Taskdesk', label: 'Private sessions', keys: ['⌥⌘P'], feature: 'private' },
+  { id: 'taskdesk.private', group: 'Taskdesk', label: 'Private chats', keys: ['⌥⌘P'], feature: 'private' },
   { id: 'taskdesk.escape', group: 'Taskdesk', label: 'Leave a field, close dialogs', keys: ['esc'], inText: true },
 
   // ---------- Settings pages ----------
@@ -337,6 +338,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'settings.usage-month-after', group: 'Settings pages', label: 'Month after', keys: ['→'], note: 'AI cost, month', where: USAGE },
   { id: 'settings.usage-this-month', group: 'Settings pages', label: 'Back to this month', keys: ['T'], note: 'AI cost, month', where: USAGE },
   { id: 'settings.provider-add', group: 'Settings pages', label: 'Add a provider or coding agent: step by step, then sign in', keys: ['A'], note: 'AI providers', where: ACCOUNTS },
+  { id: 'settings.provider-add-account', group: 'Settings pages', label: 'Add another account to Codex or Antigravity', keys: ['U'], note: 'AI providers', where: ACCOUNTS },
   { id: 'settings.wizard-search', group: 'Settings pages', label: 'Search providers and agents', keys: ['/'], note: 'Add a provider', where: WIZARD },
   { id: 'settings.wizard-more', group: 'Settings pages', label: 'Show more: every coding agent (ACP)', keys: ['M'], note: 'Add a provider', where: WIZARD },
   { id: 'settings.wizard-pick', group: 'Settings pages', label: 'Pick a provider; on Sign in: a sign-in method', keys: [], fixed: '1 – 9', note: 'Add a provider' },
@@ -348,6 +350,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'settings.vault-import', group: 'Settings pages', label: 'Import passwords from another password manager', keys: ['I'], note: 'Passwords', where: PASSWORDS, feature: 'passwords' },
   { id: 'settings.vault-rename', group: 'Settings pages', label: 'Rename the vault', keys: ['R'], note: 'Passwords, a vault open', where: PASSWORDS, feature: 'passwords' },
   { id: 'settings.vault-computer', group: 'Settings pages', label: 'Set up this computer for your vaults (or give the linked phone its vaults)', keys: ['C'], note: 'Passwords', where: PASSWORDS, feature: 'passwords' },
+  { id: 'settings.live-end', group: 'Settings pages', label: 'End the access under the pointer (else the first)', keys: ['⌫'], note: 'Live accesses', where: `${LOGINS}, ${PASSWORDS}, ${COMPUTER}` },
   { id: 'settings.key-new', group: 'Settings pages', label: 'New key', keys: ['N'], note: 'Keys', where: SECRETS },
   { id: 'settings.key-filter', group: 'Settings pages', label: 'Filter the keys', keys: ['/', 'F'], note: 'Keys', where: SECRETS },
   { id: 'settings.key-replace', group: 'Settings pages', label: 'Replace key', keys: ['R'], note: 'Keys, a key open', where: SECRETS },

@@ -90,6 +90,10 @@ test('number formats: dates, times, decimals, thousands, percent, currency', () 
   assert.equal(formatNumber(0.5, '0.00'), '0.50', 'one 0 pads nothing');
   assert.equal(formatNumber(0.1 + 0.2, undefined), '0.3');
   assert.equal(formatNumber(1.5, '[h]:mm'), '36:00');
+  // Elapsed times count on past a day, whatever the brackets' unit and whatever comes before it (a timesheet's total).
+  assert.equal(formatNumber(1.5, '[hh]:mm'), '36:00');
+  assert.equal(formatNumber(1.5, '[Red][h]:mm'), '36:00');
+  assert.equal(formatNumber(1.5, '[mm]:ss'), '2160:00');
   // Rounded as Excel shows it: the number read to 15 significant digits, a half up (toFixed rounded the binary number,
   // and 1.005 is 1.00499999999999989… there). Optional decimals and the exponent's digits as the format says.
   assert.equal(formatNumber(1.005, '0.00'), '1.01');
@@ -101,6 +105,47 @@ test('number formats: dates, times, decimals, thousands, percent, currency', () 
   assert.equal(formatNumber(12345, '0.00E+00'), '1.23E+04');
   assert.equal(formatNumber(0.000123, '0.00E+00'), '1.23E-04');
   assert.equal(formatNumber(9.995, '0.00E+00'), '1.00E+01');
+  // Only #s after the point (#2829 follow-up): pad and group like fixed decimals; over 100 decimals no longer throws.
+  assert.equal(formatNumber(5.5678, '000.##'), '005.57');
+  assert.equal(formatNumber(1234.5, '#,##0.##'), '1,234.5');
+  assert.doesNotThrow(() => formatNumber(1.5, `0.${'0'.repeat(120)}`));
+});
+
+test('Excel preview shows AM and PM for 12-hour clocks', () => {
+  assert.equal(formatNumber(0, 'h:mm AM/PM'), '12:00 AM');
+  assert.equal(formatNumber(0.25, 'h:mm AM/PM'), '6:00 AM');
+  assert.equal(formatNumber(0.5, 'h:mm AM/PM'), '12:00 PM');
+  assert.equal(formatNumber(0.75, 'h:mm AM/PM'), '6:00 PM');
+  assert.equal(formatNumber((18 * 3600 + 5 * 60 + 9) / 86400, 'h:mm:ss AM/PM'), '6:05:09 PM');
+  assert.equal(formatNumber(46023.75, 'yyyy-mm-dd hh:mm AM/PM'), '2026-01-01 06:00 PM');
+  assert.equal(formatNumber(0.75, 'h AM/PM'), '6 PM');
+  assert.equal(formatNumber(0.75, 'h:mm "AM/PM"'), '18:00');
+  assert.equal(formatNumber(0.75, 'h:mm'), '18:00');
+});
+
+test('Excel preview: a clock without hours starts at the minutes (built-in mm:ss and mm:ss.0)', () => {
+  const sec = (n: number) => n / 86400;
+  assert.equal(formatNumber(sec(65), 'mm:ss'), '01:05');
+  assert.equal(formatNumber(sec(65), 'm:ss'), '1:05');
+  assert.equal(formatNumber(sec(3599), 'mm:ss'), '59:59');
+  assert.equal(formatNumber(sec(65.25), 'mm:ss.0'), '01:05.3');
+  assert.equal(formatNumber(sec(65.96), 'mm:ss.0'), '01:06.0', 'tenths round up into the next second');
+  assert.equal(formatNumber(sec(83.456), 'mm:ss.00'), '01:23.46');
+  assert.equal(formatNumber(sec(9), 'ss'), '09');
+  assert.equal(formatNumber(sec(3725.5), 'hh:mm:ss.0'), '01:02:05.5');
+  assert.equal(formatNumber(sec(3725), 'h:mm:ss'), '01:02:05', 'a clock with hours is as before');
+});
+
+test('number formats: a comma after the last digit shows thousands or millions (a report "in thousands")', () => {
+  // Each comma that ends the digits divides by 1,000; one between digits stays the thousands separator.
+  assert.equal(formatNumber(1234567, '#,##0,'), '1,235');
+  assert.equal(formatNumber(1234567, '#,##0,"K"'), '1,235');
+  assert.equal(formatNumber(1234567, '0.0,,'), '1.2');
+  assert.equal(formatNumber(-1234567, '#,##0.0,,;(#,##0.0,,)'), '(1.2)');
+  assert.equal(formatNumber(987654321, '#,##0,,'), '988');
+  assert.equal(formatNumber(1500, '0,'), '2');
+  assert.equal(formatNumber(1234567, '#,##0'), '1,234,567', 'a comma between digits only separates');
+  assert.equal(formatNumber(1234567, '#,##0.00'), '1,234,567.00');
 });
 
 test('columns, CSV and links', () => {
@@ -121,6 +166,22 @@ function populatedPreviewRows(page: string): string[][] {
     Array.from(row!.matchAll(/<td\b[^>]*>([^<]+)<\/td>/g), ([, cell]) => cell!),
   ).filter((row) => row.length > 0);
 }
+
+test('CSV and TSV previews read the UTF-16 byte order mark before splitting rows and columns', async () => {
+  const csv = Buffer.from('\uFEFFCity;Note\r\nLondon;"£1,200, paid, shipped"\r\n', 'utf16le');
+  const tsv = Buffer.from('\uFEFFCity\tNote\r\nLondon\t£1,200, paid, shipped\r\n', 'utf16le').swap16();
+  const rows = [['City', 'Note'], ['London', '£1,200, paid, shipped']];
+  assert.deepEqual(populatedPreviewRows(await documentPage('csv', 'cities.csv', csv, '')), rows);
+  assert.deepEqual(populatedPreviewRows(await documentPage('tsv', 'cities.tsv', tsv, '')), rows);
+});
+
+test('CSV preview keeps decimal commas in semicolon-separated amounts', async () => {
+  const csv = 'Price;Tax;Total\n10,00;1,10;11,10\n20,00;2,20;22,20\n30,00;3,30;33,30\n40,00;4,40;44,40\n';
+  assert.equal(guessSep(csv), ';');
+  const rows = populatedPreviewRows(await documentPage('csv', 'prices.csv', Buffer.from(csv), ''));
+  assert.deepEqual(rows[0], ['Price', 'Tax', 'Total']);
+  assert.deepEqual(rows[1], ['10,00', '1,10', '11,10']);
+});
 
 test('CSV preview ignores quoted separators when the sample ends inside a cell', async () => {
   const note = 'done, archived, invoiced, confirmed, filed';

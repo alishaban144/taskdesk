@@ -1,7 +1,6 @@
 package dev.taskdesk.mobile.push
 
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -23,13 +22,6 @@ class TaskdeskMessaging : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         // Through the push relay the data comes sealed (`e`, PushSeal): opened here with this phone's key.
         val d = PushSeal.dataOf(this, message.data) ?: return
-        postNotification(this, d)
-    }
-}
-
-/** Everything after delivery and decryption also runs on the demo emulator without Firebase credentials. */
-internal fun postNotification(context: Context, d: Map<String, String>) {
-    with(context) {
         // Which saved server sent it (docs/multi-server-push.md); one this phone no longer has is ignored.
         val sid = d["sid"]?.takeIf { it.isNotEmpty() }
         val saved = dev.taskdesk.mobile.SavedServers.list(this)
@@ -53,8 +45,9 @@ internal fun postNotification(context: Context, d: Map<String, String>) {
         // A priority task's card (push.ts `priority: "true"`): its own high-importance channel, shown as heads-up.
         val priority = taskId != null && d["priority"] == "true"
         val channel = when {
-            priority -> TaskdeskApp.CHANNEL_PRIORITY
-            taskId != null -> TaskdeskApp.CHANNEL_TASKS
+            // A task's channels play this phone's Needs you sound (NeedsYouSound).
+            priority -> NeedsYouSound.channel(this, TaskdeskApp.CHANNEL_PRIORITY)
+            taskId != null -> NeedsYouSound.channel(this, TaskdeskApp.CHANNEL_TASKS)
             else -> TaskdeskApp.CHANNEL_OTHER
         }
         val b = NotificationCompat.Builder(this, channel)

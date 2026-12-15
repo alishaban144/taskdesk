@@ -1,8 +1,9 @@
+import { PHONE_QUERY, useMedia } from "./useMedia.ts";
 // Settings (⌘, · the gear in the sidebar · ⌘K "Settings"): every setting of Taskdesk on one screen, like the
 // iPhone's Settings. Left the sections, right the open one. The heavy sections are the existing dialogs
 // (accounts, connectors, Your Mac, places, iPhone pairing, Taskdesk Chrome), drawn inside <Embedded> so they keep
 // their own state and calls; App passes them in `panes`. The small switches live here and call App's toggles.
-import { ariaKeys } from "./keys.ts";
+import { ariaKeys, keyText } from "./keys.ts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { t as tt, useT } from "./i18n.ts";
 import { api, type ProfilePicture } from "./api.ts";
@@ -50,6 +51,7 @@ export type SettingsId =
   | "chats"
   | "browser"
   | "browser-sites"
+  | "browser-signout"
   | "reports"
   | "care"
   | "profile"
@@ -95,8 +97,8 @@ const ICON: Record<SettingsId, keyof typeof I> = {
   slack: "message",
   discord: "message",
   email: "mailUnread",
-  logins: "unplugged",
-  connectors: "unplugged",
+  logins: "plug",
+  connectors: "plug",
   folders: "folder",
   "connector-github": "github",
   passwords: "lock",
@@ -104,6 +106,7 @@ const ICON: Record<SettingsId, keyof typeof I> = {
   webhooks: "external",
   browser: "globe",
   "browser-sites": "globe",
+  "browser-signout": "lock",
   mac: "laptop",
   import: "download",
   phone: "phone",
@@ -155,6 +158,7 @@ export function Settings({
   sections,
   section,
   onSection,
+  onPreload,
   onClose,
   ctx,
   jump,
@@ -165,6 +169,8 @@ export function Settings({
   sections: SettingsSection[];
   section: SettingsId;
   onSection: (id: SettingsId) => void;
+  /** Prefetch a lazy Settings section chunk on hover/focus so opening it feels instant. */
+  onPreload?: (id: SettingsId) => void;
   onClose: () => void;
   /** What this app is, for which rows the search may show. */
   ctx: SearchCtx;
@@ -186,7 +192,7 @@ export function Settings({
   const current = sections.find((s) => s.id === section) ?? sections[0];
   // A phone (full screen, under 700 px) works like a phone's own settings: the list of sections first, then one page
   // with a back button to the list. Beside the chat keeps its strip of sections above the page.
-  const narrow = useNarrow();
+  const narrow = useMedia(PHONE_QUERY);
   const phone = narrow && !beside;
   // Wide screens: Settings is a window over the app (the app stays visible behind a dimmed backdrop; esc or a click
   // on the backdrop closes it); a phone keeps the full screen.
@@ -455,7 +461,10 @@ export function Settings({
                   role="option"
                   aria-selected={i === active}
                   className={`settings-hit ${i === active ? "on" : ""} ${h.section === current.id && (h.isSection || i === active) ? "here" : ""}`}
-                  onMouseMove={() => setActive(i)}
+                  onMouseMove={() => {
+                    setActive(i);
+                    onPreload?.(h.section);
+                  }}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => open(i)}
                 >
@@ -481,13 +490,15 @@ export function Settings({
                   className={`settings-item ${s.id === marked ? "sel" : ""}`}
                   aria-current={s.id === marked ? "page" : undefined}
                   aria-keyshortcuts={ariaKeys(s.keys)}
+                  onMouseEnter={() => onPreload?.(s.id)}
+                  onFocus={() => onPreload?.(s.id)}
                   onClick={() => pick(s.id)}
-                  tip={s.keys ? `${tr(s.label)} · ${s.keys}` : undefined}
+                  tip={s.keys ? `${tr(s.label)} · ${keyText(s.keys)}` : undefined}
                 >
                   <Tile id={s.id} group={s.group} />
                   <span className="settings-item-label">{tr(s.label)}</span>
                   {s.state && <span className={`settings-item-state ${s.warn ? "warn" : ""}`}>{tr(s.state)}</span>}
-                  {s.keys && !s.state && <span className="settings-item-keys" aria-hidden="true">{s.keys}</span>}
+                  {s.keys && !s.state && <span className="settings-item-keys" aria-hidden="true">{keyText(s.keys)}</span>}
                 </Button>
               ))}
             </div>
@@ -510,20 +521,6 @@ export function Settings({
     </div>
     </>
   );
-}
-
-/** Under 700 px wide (a phone, or a narrow window), following changes. */
-function useNarrow() {
-  const q = "(max-width: 700px)";
-  const [on, setOn] = useState(() => matchMedia(q).matches);
-  useEffect(() => {
-    const m = matchMedia(q);
-    const f = () => setOn(m.matches);
-    f();
-    m.addEventListener("change", f);
-    return () => m.removeEventListener("change", f);
-  }, []);
-  return on;
 }
 
 /** A block of rows in one quiet box (the Models page's look): an optional head inside the box. `note`: extra detail
@@ -703,8 +700,9 @@ export function LinkWhere() {
   };
   const opts: [LinkHow | null, string][] = [
     [null, "Ask each time"],
+    ["app", "Local browser (integrated)"],
     ["server", "Server browser"],
-    ["here", "This device"],
+    ["here", "Standard Browser on Device"],
   ];
   return (
     <Segmented label={tr("Open links")} value={how ?? "ask"} options={opts.map(([h, label]) => ({ value: h ?? "ask", label: tr(label) }))} onChange={(v) => pick(v === "ask" ? null : (v as LinkHow))} />

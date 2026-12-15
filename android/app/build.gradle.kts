@@ -30,7 +30,6 @@ android {
         // Forks: your own id here (and in your Firebase project).
         applicationId = prop("taskdesk.applicationId").ifEmpty { "dev.taskdesk.mobile" }
         minSdk = 28
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36  // Google Play: new apps and updates need 36 since 31.08.2026
         versionCode = prop("taskdesk.versionCode").ifEmpty { "1" }.toInt()
         versionName = prop("taskdesk.versionName").ifEmpty { "0.1.0" }
@@ -78,6 +77,27 @@ android {
 }
 
 /**
+ * The demo's sample tasks (Demo.kt): the one file every app shares, web/demo.json, copied alone into generated assets
+ * (the rest of web/ stays out of the APK). Unit tests read it from the test resources (web/ above).
+ */
+abstract class DemoAssets : DefaultTask() {
+    @get:InputFile abstract val source: RegularFileProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @TaskAction fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        source.get().asFile.copyTo(out.resolve("demo.json"), overwrite = true)
+    }
+}
+val demoAssets = tasks.register<DemoAssets>("demoAssets") {
+    source.set(layout.projectDirectory.file("../../web/demo.json"))
+}
+androidComponents {
+    onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(demoAssets, DemoAssets::outputDir) }
+}
+
+/**
  * The Taskdesk network's node (MeshNode.kt): mesh/mobile built with gomobile by scripts/mesh-android.sh (not in git).
  */
 val meshAar = file("build/mesh/taskdesk-net.aar")
@@ -109,6 +129,4 @@ dependencies {
     implementation(libs.androidx.window)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
-    androidTestImplementation(libs.androidx.test.runner)
-    androidTestImplementation(libs.androidx.uiautomator)
 }

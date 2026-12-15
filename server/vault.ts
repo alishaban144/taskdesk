@@ -204,7 +204,8 @@ export type Grant = {
   /** End of the access (the shorter of the requested minutes and the token's lifetime). */
   until?: number;
   /** task: the task was archived, deleted or handed to another person; replaced: too many open requests of the task. */
-  endedBy?: 'phone' | 'time' | 'restart' | 'error' | 'team' | 'task' | 'replaced' | 'off' | 'level' | 'moved';
+  /** app: End now in the app (web or desktop app, liveaccess.ts). */
+  endedBy?: 'phone' | 'app' | 'time' | 'restart' | 'error' | 'team' | 'task' | 'replaced' | 'off' | 'level' | 'moved';
   /** The phone could not make the access after Face ID (the provider refused the sign-in, no network): ended, not
    *  denied; the agent may ask again. */
   error?: string;
@@ -440,6 +441,14 @@ export function grantsOf(person: string): Grant[] {
     .reverse();
 }
 
+/** Snapshot after the synchronous key handoff. A consumed key alone says nothing about connector access. */
+export function connectorResults(person: string, loginId: string) {
+  sweep();
+  return load().grants
+    .filter((g) => g.person === person && g.linked === loginId)
+    .map((g) => ({ name: g.account.replace(/^kit_/, ''), mode: g.mode, state: g.state }));
+}
+
 export function getGrant(grantId: string): Grant | undefined {
   return load().grants.find((g) => g.id === grantId);
 }
@@ -534,12 +543,12 @@ export function sweep(now = Date.now()) {
 /** The phone approved (after Face ID) and sends the access token it minted. A kit connector's approval (`kind:
  *  'connector'`) carries none: its key or sign-in stays in the kit, and the approval's own random token is only the
  *  key of this grant's calls to the gateway. */
-export function approve(person: string, grantId: string, accessToken: unknown, expiresIn: unknown, scope?: unknown, cred?: Cred): Grant {
+export function approve(person: string, grantId: string, accessToken: unknown, expiresIn: unknown, scope?: unknown, cred?: Cred, linkedOk = false): Grant {
   const g = getGrant(grantId);
   if (!g || g.person !== person) throw new Error('No such request.');
   if (g.state !== 'pending') throw new Error(`This request is ${g.state} already.`);
-  // A sealed connector opens only with its key request on one of the person's devices (connseal.ts), never here.
-  if (g.linked && !cred) throw new Error('This connector is sealed to your devices: approve its request with Face ID or Touch ID (Passwords › Requests).');
+  // A linked connector opens only through its key request on one of the person's devices (connseal.ts), never here.
+  if (g.linked && !cred && !linkedOk) throw new Error('This connector is sealed to your devices: approve its request with Face ID or Touch ID (Passwords › Requests).');
   if (g.account.startsWith('kit_')) {
     if (!kitAccountsOf(person).some((a) => a.id === g.account)) throw new Error('This connector no longer asks you: its level changed.');
     accessToken = randomBytes(24).toString('hex');
@@ -583,11 +592,11 @@ export function endForTask(taskId: string, keep: (person: string, accountId: str
   return n;
 }
 
-export function end(person: string, grantId: string): Grant {
+export function end(person: string, grantId: string, by: 'phone' | 'app' = 'phone'): Grant {
   const g = getGrant(grantId);
   if (!g || g.person !== person) throw new Error('No such access.');
   if (g.state === 'active') {
-    finish(g, 'ended', 'phone');
+    finish(g, 'ended', by);
     save();
   } else if (g.state === 'pending') {
     finish(g, 'denied', 'phone');

@@ -59,8 +59,8 @@ after(() => {
 });
 
 /** The desktop app's agent as on that platform (the command itself runs in this test's shell). */
-function startAgent(platform: string, asked: unknown[] = []) {
-  const a = computer.createAgent({ server: `ws+unix://${sock}:`, platform, host: platform === 'windows' ? 'ANNS-PC' : 'anns-linux', home: platform === 'windows' ? 'C:\\Users\\ann' : dir, WebSocketImpl: WebSocket, confirm: async (q: unknown) => (asked.push(q), true) });
+function startAgent(platform: string, asked: unknown[] = [], channel: { get(): string | null; set(c: string): string | null } | null = null) {
+  const a = computer.createAgent({ server: `ws+unix://${sock}:`, platform, host: platform === 'windows' ? 'ANNS-PC' : 'anns-linux', home: platform === 'windows' ? 'C:\\Users\\ann' : dir, WebSocketImpl: WebSocket, confirm: async (q: unknown) => (asked.push(q), true), channel });
   agents.push(a);
   a.start();
   return a;
@@ -96,7 +96,7 @@ test('a Windows PC pairs like a Mac: it waits, the person trusts it; it runs com
   const st = mc.macStatus('ann');
   assert.equal(st.online, true);
   assert.equal(st.info?.home, 'C:\\Users\\ann', 'a Windows home folder is kept');
-  assert.deepEqual(st.info?.caps, ['resume', 'chrome-extra']);
+  assert.deepEqual(st.info?.caps, ['resume', 'chrome-extra', 'chrome-store']);
   assert.equal(mc.liveComputerPlatform('ann'), 'windows');
   // No task sessions or tools there: no "my computer" place, and a spawn ends with why.
   assert.equal(mc.macCanSpawn('ann'), false);
@@ -127,7 +127,7 @@ test('a Windows PC with Cua Driver: cua_pc only with "without asking", and it st
   await until('connected', () => pc.status().state === 'connected');
   mc.setMacAuto('ann', true);
   // Not installed yet: no Cua tools.
-  assert.deepEqual(mc.macStatus('ann').info?.caps, ['resume', 'chrome-extra']);
+  assert.deepEqual(mc.macStatus('ann').info?.caps, ['resume', 'chrome-extra', 'chrome-store']);
   assert.equal(mc.computerCua('ann'), null);
   // Installed: the app tells the server at once.
   installed = bin;
@@ -160,6 +160,26 @@ test('a Windows PC with Cua Driver: cua_pc only with "without asking", and it st
   assert.equal(mc.computerCua('ann'), null);
   mc.unpair('ann', 'nPC');
   pc.stop();
+});
+
+test('the desktop app says its Chrome relay port, so the phone app can make a connect code for that Chrome', async () => {
+  from = '100.64.0.211';
+  let port = 0;
+  const pc = computer.createAgent({ server: `ws+unix://${sock}:`, platform: 'windows', host: 'ANNS-PC', home: dir, WebSocketImpl: WebSocket, confirm: async () => true, chromePort: () => port });
+  agents.push(pc);
+  pc.start();
+  await until('pending', () => pc.status().state === 'waiting-for-ok');
+  mc.answerPairing('ann', true, 'nPC');
+  await until('connected', () => pc.status().state === 'connected');
+  assert.equal(mc.computerChromePort('ann'), null, 'not on the Taskdesk network: no relay');
+  port = 41000;
+  pc.refresh();
+  await until('relay port', () => mc.computerChromePort('ann') === 41000);
+  assert.equal(mc.computerChromePort('ann', 'nPC'), 41000);
+  assert.equal(mc.computerChromePort('bob'), null, 'only the person\'s own computer');
+  mc.unpair('ann', 'nPC');
+  pc.stop();
+  assert.equal(mc.computerChromePort('ann'), null, 'offline: none');
 });
 
 test('a Linux desktop runs a command after its own local OK, which names the task; auto skips it', async () => {
@@ -197,6 +217,25 @@ test('a Linux desktop runs a command after its own local OK, which names the tas
   box.stop();
 });
 
+test('the person picks a Windows PC’s update channel from the web or the phone: the desktop app writes its own, no local OK', async () => {
+  from = '100.64.0.211';
+  let ch = 'stable';
+  const asked: unknown[] = [];
+  const pc = startAgent('windows', asked, { get: () => ch, set: (c) => ((ch = c), ch) });
+  await until('pending', () => pc.status().state === 'waiting-for-ok');
+  mc.answerPairing('ann', true, 'nPC');
+  await until('connected', () => pc.status().state === 'connected');
+  assert.ok(mc.macStatus('ann').info?.caps.includes('update-channel'));
+  assert.equal(mc.macStatus('ann').info?.channel, 'stable');
+  const r = await mc.setChannelOn('ann', 'nPC', 'edge');
+  assert.deepEqual(r, { ok: true, channel: 'edge' });
+  assert.equal(ch, 'edge');
+  assert.equal(mc.macStatus('ann').info?.channel, 'edge');
+  assert.deepEqual(asked, [], 'not a job: nothing asked on the computer');
+  mc.unpair('ann', 'nPC');
+  pc.stop();
+});
+
 test('only the person trusts a computer or turns on "without asking", never an agent', async () => {
   const { register } = await import('./routes/mac.ts');
   let handler: ((ctx: never, req: never, res: never, url: URL) => Promise<unknown>) | null = null;
@@ -213,6 +252,10 @@ test('only the person trusts a computer or turns on "without asking", never an a
   assert.equal(await call({ kind: 'agent', person: 'ann', taskId: task.id }, '/api/mac/pairing', { allow: true }), 403);
   assert.equal(mc.macAuto('ann').on, false);
   assert.equal(await call({ kind: 'agent', person: 'ann', taskId: task.id }, '/api/mac/auto', { on: false }), 200, 'turning it off is fine');
+  // A computer's update channel: the person's own pick, never an agent's.
+  assert.equal(await call({ kind: 'agent', person: 'ann', taskId: task.id }, '/api/mac/update-channel', { channel: 'edge' }), 403);
+  assert.equal(await call({ kind: 'person', person: 'ann' }, '/api/mac/update-channel', { channel: 'nightly' }), 400);
+  assert.equal(await call({ kind: 'person', person: 'ann' }, '/api/mac/update-channel', { channel: 'beta' }), 409, 'no computer connected');
 });
 
 test('the whole Chrome extension goes only to a computer that writes it all (a Mac, or a desktop app with chrome-extra)', () => {

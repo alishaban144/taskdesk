@@ -33,6 +33,8 @@ Let an AI agent install the desktop app from one prompt: [AGENTS-SETUP.md](AGENT
 - [iphone.md](iphone.md): build the iPhone and iPad app with your own Apple ID, pair it, push (optional)
 - [android.md](android.md): the Android app (Google Play coming soon, internal test until then): build it, pair it, push
 - [logins.md](logins.md): website logins, payment cards and SMS codes for agents
+- [secrets.md](secrets.md): the Keys page: API keys, tokens and provider keys for programs and agents
+- [phone-setup.md](phone-setup.md): set Taskdesk up from the phone app alone, without the desktop app
 - [bots.md](bots.md), [whatsapp.md](whatsapp.md), [todos.md](todos.md)
 - [webhooks.md](webhooks.md): incoming webhooks: per-person secret URLs that start a task (or optionally reply to one) from CI, alerts, or forms
 - [channels.md](channels.md): the assistant's own bot or mailbox in Telegram, Slack, Discord or email, next to WhatsApp: how to connect each one, who may write to it, privacy
@@ -41,7 +43,7 @@ Let an AI agent install the desktop app from one prompt: [AGENTS-SETUP.md](AGENT
 - [voice-transcription.md](voice-transcription.md): which models turn voice messages and dictation into text, on a server and on a Mac, and the settings for them
 - [github-app.md](github-app.md): your own GitHub App for the agents' GitHub sign-in instead of Taskdesk Agents (recommended for production self-hosting): how to register it, its permissions, what changes
 - [bug-reports.md](bug-reports.md): report a bug or an idea from any app, as a GitHub issue or privately to the team: what a report holds, what is masked, where it goes
-- [devservers.md](devservers.md): dev servers in `.taskdesk/launch.json`: Taskdesk starts, restarts and stops them, and the preview's Start server button
+- [devservers.md](devservers.md): dev servers in `.taskdesk/launch.json`: Taskdesk starts, restarts and stops them, and the local browser's Start server button
 - [care.md](care.md): how Taskdesk keeps itself healthy: updates, failures repaired at once, the nightly care run, reports to the Taskdesk project
 
 ## For contributors

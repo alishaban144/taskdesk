@@ -112,6 +112,16 @@ enum WhatsAppWords {
         if linked || number != nil { return (state == "connecting" ? tr("Connecting…") : tr("Disconnected"), false, true) }
         return (tr("Not linked"), false, false)
     }
+
+    /// A phone number as WhatsApp keys it (web/WhatsApp.tsx waNumber, the server's normalizeNumber): digits with the
+    /// country code, else nil.
+    static func number(_ raw: String) -> String? {
+        var d = String(raw.filter { $0.isASCII && ($0.isNumber || $0 == "+") })
+        if d.hasPrefix("+") { d.removeFirst() } else if d.hasPrefix("00") { d.removeFirst(2) }
+        d = d.filter { $0.isASCII && $0.isNumber }
+        guard (7...15).contains(d.count), d.first != "0" else { return nil }
+        return d
+    }
 }
 
 struct ChatAppsView: View {
@@ -142,7 +152,7 @@ struct ChatAppsView: View {
                         }
                     }
                 } else if error == nil {
-                    ProgressView()
+                    SkeletonRows(count: 3)
                 }
             } footer: {
                 Text(error ?? tr("Its own accounts on your messengers. It answers where you wrote last."))
@@ -191,6 +201,8 @@ struct WhatsAppView: View {
     @State private var byCode = false
     @State private var phone = ""
     @State private var add = ""
+    @State private var mine = ""
+    @State private var second = false
     @State private var confirmUnlink = false
     @State private var shareWho = ""
     @State private var made: (person: String, code: String, until: Date)?
@@ -220,18 +232,21 @@ struct WhatsAppView: View {
                             Button(tr("Unlink"), role: .destructive) { confirmUnlink = true }.disabled(busy)
                         }
                     }
+                } else if st.allow.isEmpty {
+                    ownNumberSection()
                 } else {
-                    linkSection(st)
+                    secondSection(st)
+                    if second || st.state == "linking" { linkSection(st) }
                 }
                 if st.line == nil, linked { shareSection(st) }
-                if st.line == nil { allowSection(st) }
+                if st.line == nil, linked || !st.allow.isEmpty { allowSection(st) }
                 Section {
                     LabeledContent(tr("Agent's folder for this chat")) { Text(st.notes).font(.caption.monospaced()).multilineTextAlignment(.trailing) }
                 } header: { Text(tr("Privacy")) } footer: {
                     Text(tr("Linking uses the WhatsApp Web protocol through an unofficial library (Baileys), not a WhatsApp business API. WhatsApp may limit or block numbers that act like bots, so use a number of its own, not your main one. The link keys and the chat log stay on this server, in Taskdesk's data folder. An admin turns WhatsApp off for the whole server with {env}.", ["env": "TASKDESK_WHATSAPP=off"]))
                 }
             } else if error == nil {
-                ProgressView()
+                Section { SkeletonRows(count: 3) }
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }
@@ -244,6 +259,45 @@ struct WhatsAppView: View {
         }
     }
 
+    /// Step 1 (web): the person's own number first. They write to the assistant from it, so it is never the linked one.
+    @ViewBuilder private func ownNumberSection() -> some View {
+        Section {
+            HStack {
+                TextField(tr("Your WhatsApp number"), text: $mine, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
+                Button(tr("Continue")) { Task { await saveMine() } }
+                    .disabled(busy || mine.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        } header: { Text(tr("Step 1: Your own WhatsApp number")) } footer: {
+            Text(tr("The number you use WhatsApp with every day. You write to the assistant from it, so it stays as it is and is never linked to Taskdesk."))
+        }
+    }
+
+    /// Step 2 (web): a second WhatsApp with a number of its own, confirmed before the link shows.
+    @ViewBuilder private func secondSection(_ st: WhatsAppStatus) -> some View {
+        let own = st.allow.map { "+" + $0 }.joined(separator: ", ")
+        let linking = st.state == "linking"
+        Section {
+            Text(tr("Do not link your own WhatsApp ({number}). A WhatsApp account cannot chat with itself: Taskdesk needs a WhatsApp account of its own, with a second number.", ["number": own]))
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array([
+                    tr("Get a second number: a second SIM, an eSIM or a prepaid number."),
+                    tr("Install WhatsApp Business as a second app on your phone. It runs next to your normal WhatsApp."),
+                    tr("Register WhatsApp Business with the second number. It stays empty: it is the assistant's account."),
+                    tr("Link that account below, never your own WhatsApp."),
+                ].enumerated()), id: \.offset) { i, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: "\(i + 1).").foregroundStyle(.secondary)
+                        Text(step)
+                    }
+                }
+            }
+            Toggle(tr("I set up a second WhatsApp with another number, not {number}", ["number": own]), isOn: Binding(get: { second || linking }, set: { second = $0 }))
+                .disabled(linking)
+            if !second, !linking, let e = st.error { Text(e).foregroundStyle(.red) }
+        } header: { Text(tr("Step 2: A second WhatsApp for Taskdesk")) }
+    }
+
+    /// Step 3 (web): link the second WhatsApp, by QR code or a code for its number.
     @ViewBuilder private func linkSection(_ st: WhatsAppStatus) -> some View {
         Section {
             if st.state != "linking" {
@@ -252,15 +306,16 @@ struct WhatsAppView: View {
                     Text(tr("Code by phone number")).tag(true)
                 }
                 if byCode {
-                    TextField(tr("The number Taskdesk uses"), text: $phone).keyboardType(.phonePad)
+                    TextField(tr("The second number"), text: $phone, prompt: Text(verbatim: "+1 555 0100")).keyboardType(.phonePad)
                 }
                 Button(busy ? tr("Starting…") : byCode ? tr("Get the code") : tr("Show the QR code")) {
-                    Task { await run({ try await $0.whatsappLink(phone: byCode ? phone : nil) }) }
+                    Task { await link(st) }
                 }
                 .disabled(busy || (byCode && phone.trimmingCharacters(in: .whitespaces).isEmpty))
+                .shimmer(busy)
             } else {
                 if let code = st.code {
-                    Text(tr("On the phone with the number Taskdesk uses, open WhatsApp › Settings › Linked devices › Link a device."))
+                    Text(tr("Open the second WhatsApp (WhatsApp Business), not your own: Settings › Linked devices › Link a device."))
                     Text(tr("Tap “Link with phone number instead” and type this code:"))
                     Text(code).font(.title2.monospaced().weight(.semibold)).textSelection(.enabled)
                 } else {
@@ -268,18 +323,35 @@ struct WhatsAppView: View {
                         Image(uiImage: img).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 240).frame(maxWidth: .infinity)
                             .accessibilityLabel(tr("WhatsApp link QR code"))
                     } else {
-                        ProgressView().frame(maxWidth: .infinity)
+                        Skeleton(width: 240, height: 240, radius: 12).frame(maxWidth: .infinity)
                     }
-                    Text(tr("On the phone with the number Taskdesk uses, open WhatsApp."))
+                    Text(tr("Open the second WhatsApp (WhatsApp Business), not your own."))
                     Text(tr("Settings › Linked devices › Link a device."))
                     Text(tr("Scan this code. This page turns to “Linked” by itself."))
                 }
                 Button(tr("Cancel")) { Task { await run({ try await $0.whatsappUnlink() }) } }.disabled(busy)
             }
             if let e = st.error { Text(e).foregroundStyle(.red) }
-        } header: { Text(tr("Link a number")) } footer: {
+        } header: { Text(tr("Step 3: Link the second WhatsApp")) } footer: {
             Text(tr("Taskdesk shows up on the phone as a linked device (like WhatsApp Web), named “Taskdesk”. You can remove it there any time: Settings › Linked devices."))
         }
+    }
+
+    /// The own number can never be the linked one (the server refuses it too).
+    private func link(_ st: WhatsAppStatus) async {
+        if byCode, let n = WhatsAppWords.number(phone), st.allow.contains(n) {
+            error = tr("That is your own WhatsApp number. Link the second WhatsApp with its own number instead.")
+            return
+        }
+        await run({ try await $0.whatsappLink(phone: byCode ? phone : nil) })
+    }
+
+    private func saveMine() async {
+        guard let n = WhatsAppWords.number(mine) else {
+            error = tr("Write your number with its country code, e.g. +1 555 0100.")
+            return
+        }
+        if await saveAllow([n]) { mine = "" }
     }
 
     @ViewBuilder private func allowSection(_ st: WhatsAppStatus) -> some View {
@@ -500,7 +572,7 @@ struct MessengerView: View {
                     allowSection(st)
                 }
             } else if error == nil {
-                ProgressView()
+                Section { SkeletonRows(count: 3) }
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
             Section {
@@ -539,7 +611,7 @@ struct MessengerView: View {
         Section {
             ForEach(Array(spec.keySteps(st).enumerated()), id: \.offset) { i, step in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(i + 1).").foregroundStyle(.secondary)
+                    Text(verbatim: "\(i + 1).").foregroundStyle(.secondary)
                     md(step)
                 }
             }
@@ -556,7 +628,7 @@ struct MessengerView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced())
                 }
             }
-            Button(busy ? tr("Connecting…") : tr("Connect")) { Task { await connect() } }.disabled(busy || !filled)
+            Button(busy ? tr("Connecting…") : tr("Connect")) { Task { await connect() } }.disabled(busy || !filled).shimmer(busy)
         } header: { Text(tr(spec.connectTitle)) } footer: {
             Text(tr("It stays on this server, readable only by Taskdesk"))
         }
@@ -572,6 +644,7 @@ struct MessengerView: View {
                 Spacer()
                 Text(st.state == "connected" ? tr("Connected") : st.state == "error" ? tr("Problem") : tr("Connecting…"))
                     .font(.caption).foregroundStyle(st.state == "connected" ? Palette.live : st.state == "error" ? Color.red : .secondary)
+                    .shimmer(st.state != "connected" && st.state != "error")
             }
             Button(tr("Disconnect"), role: .destructive) { confirmUnlink = true }.disabled(busy)
             if let e = st.error { Text(e).foregroundStyle(.red) }

@@ -52,14 +52,14 @@ test('the hello says the platform; only Linux offers task sessions (spawn)', () 
   const w = a.helloOf({ platform: 'windows', host: 'alice-pc', agent: 'x', home: os.homedir() });
   assert.equal(w.t, 'hello');
   assert.equal(w.platform, 'windows');
-  assert.deepEqual(w.caps, ['resume', 'chrome-extra']);
+  assert.deepEqual(w.caps, ['resume', 'chrome-extra', 'chrome-store']);
   assert.equal(w.host, 'alice-pc');
   assert.ok(w.memTotalMb > 0 && w.cpus > 0);
-  assert.deepEqual(a.helloOf({ platform: 'linux', agent: 'x' }).caps, ['spawn', 'resume', 'chrome-extra']);
+  assert.deepEqual(a.helloOf({ platform: 'linux', agent: 'x' }).caps, ['spawn', 'resume', 'chrome-extra', 'chrome-store']);
   assert.ok(!a.helloOf({ platform: 'linux' }).caps.includes('guard'), 'no Mac guard here');
   // With Cua Driver here: `cua` (Windows: still no general spawn).
-  assert.deepEqual(a.helloOf({ platform: 'windows', agent: 'x', cua: true }).caps, ['resume', 'chrome-extra', 'cua']);
-  assert.deepEqual(a.helloOf({ platform: 'linux', agent: 'x', cua: true }).caps, ['spawn', 'resume', 'chrome-extra', 'cua']);
+  assert.deepEqual(a.helloOf({ platform: 'windows', agent: 'x', cua: true }).caps, ['resume', 'chrome-extra', 'chrome-store', 'cua']);
+  assert.deepEqual(a.helloOf({ platform: 'linux', agent: 'x', cua: true }).caps, ['spawn', 'resume', 'chrome-extra', 'chrome-store', 'cua']);
 });
 
 test('Windows starts one process for the server: Cua Driver\'s MCP server, by its full path, nothing else', () => {
@@ -96,7 +96,7 @@ test('the local question names the task and the exact command', () => {
   assert.match(t.message, /run a command on this computer/);
   assert.match(t.detail, /Task: Fix the printer/);
   assert.match(t.detail, /Get-Printer/);
-  assert.match(a.confirmText({ task: { id: 't1' }, command: 'claude -p', kind: 'spawn' }).message, /agent session/);
+  assert.match(a.confirmText({ task: { id: 't1' }, command: 'claude -p', kind: 'spawn' }).message, /agent chat/);
   assert.match(a.confirmText({ task: { id: 'mcp' }, command: 'cua-driver mcp', kind: 'spawn' }).message, /use the apps on this computer in the background \(Cua Driver\)/);});
 
 test('the local question stays short: the start of a long command, the rest behind Show the command', () => {
@@ -338,6 +338,22 @@ test("commands find the app's own command line first (Linux, Mac); Windows keeps
   assert.deepEqual(env.PATH.split(':').slice(0, 2), ['/opt/Taskdesk/resources/service/bin', '/home/ann/.local/bin']);
   assert.equal(a.baseEnv('/home/ann').PATH.split(':')[0], '/home/ann/.local/bin');
   assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
+});
+
+test('the Chrome Web Store page of the extension opens in Chrome, else the default browser; never another address', () => {
+  const ext = 'abcdefghijklmnopabcdefghijklmnop';
+  const calls = [];
+  const spawnFn = (bin, args) => (calls.push([bin, ...args]), { on() {}, unref() {} });
+  const r = a.openChromeStore(ext, { platform: 'win32', spawnFn, find: () => 'C:\\Chrome\\chrome.exe' });
+  assert.deepEqual(calls, [['C:\\Chrome\\chrome.exe', `https://chromewebstore.google.com/detail/${ext}`]]);
+  assert.equal(r.openedChrome, true);
+  calls.length = 0;
+  const l = a.openChromeStore(ext, { platform: 'linux', spawnFn, find: () => null });
+  assert.deepEqual(calls, [['xdg-open', `https://chromewebstore.google.com/detail/${ext}`]]);
+  assert.equal(l.openedChrome, false);
+  assert.equal(l.openedBrowser, true);
+  for (const bad of ['https://evil.example/', 'ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP', `${ext} --x`, 42, undefined]) assert.throws(() => a.openChromeStore(bad, { spawnFn, find: () => 'chrome' }));
+  assert.equal(calls.length, 1);
 });
 
 test('openFolder spawns the platform opener, unrefs it, and handles async and sync spawn errors', async () => {
